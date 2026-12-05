@@ -74,8 +74,8 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
   /// interferes with a Shift pressed by another virtual button.
   bool _sprintShiftHeld = false;
 
-  /// Mouse button held by a middle-button stick.
-  int? _sprintMouseHeld;
+  /// Last stick offset while acting as a mouse wheel, to compute deltas.
+  Offset? _wheelLastOffset;
 
   /// Whether a tap on the picture sends a touch instead of a mouse click.
   bool _tapAsTouch = false;
@@ -103,10 +103,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       widget.controller.sendKey(WinKeys.shift, false);
       _sprintShiftHeld = false;
     }
-    if (_sprintMouseHeld != null) {
-      widget.controller.sendMouseButton(_sprintMouseHeld!, false);
-      _sprintMouseHeld = null;
-    }
+    _wheelLastOffset = null;
   }
 
   void _trigger(TouchButtonSpec button) {
@@ -136,6 +133,22 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
   }
 
   void _onStickDirection(TouchButtonSpec button, Offset delta, double radius) {
+    // Wheel mode: the stick scrolls instead of pressing direction keys.
+    // Convert the stick's movement into wheel notches, with a small dead zone
+    // at center so resting the thumb does not scroll.
+    if (button.stickAsWheel) {
+      final last = _wheelLastOffset ?? Offset.zero;
+      final step = delta - last;
+      _wheelLastOffset = delta;
+      const dead = 3.0;
+      final dx = step.dx.abs() > dead ? step.dx.round() : 0;
+      final dy = step.dy.abs() > dead ? step.dy.round() : 0;
+      if (dx != 0 || dy != 0) {
+        widget.controller.sendMouseWheel(dx: dx, dy: dy);
+      }
+      return;
+    }
+
     final labels = button.stickLabels.isEmpty
         ? touchStickPalette
         : button.stickLabels;
@@ -200,7 +213,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       }
     }
 
-    // Sprint: hold Shift / middle mouse while the stick points somewhere.
+    // Sprint: hold Shift while the stick points somewhere.
     final moving = wantedKeys.isNotEmpty;
     final needShift = button.sprintShift && moving;
     if (needShift && !_sprintShiftHeld) {
@@ -209,15 +222,6 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     } else if (!needShift && _sprintShiftHeld) {
       widget.controller.sendKey(WinKeys.shift, false);
       _sprintShiftHeld = false;
-    }
-
-    final needMiddle = button.sprintMiddle && moving;
-    if (needMiddle && _sprintMouseHeld == null) {
-      widget.controller.sendMouseButton(2, true);
-      _sprintMouseHeld = 2;
-    } else if (!needMiddle && _sprintMouseHeld != null) {
-      widget.controller.sendMouseButton(_sprintMouseHeld!, false);
-      _sprintMouseHeld = null;
     }
   }
 

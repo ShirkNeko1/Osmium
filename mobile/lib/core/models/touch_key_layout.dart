@@ -27,7 +27,7 @@ class TouchButtonSpec {
     this.mouseButton = 0,
     this.stickLabels = const <String>[],
     this.sprintShift = false,
-    this.sprintMiddle = false,
+    this.stickAsWheel = false,
     this.x = 0.5,
     this.y = 0.85,
     this.size = 0.12,
@@ -57,7 +57,7 @@ class TouchButtonSpec {
   final bool sprintShift;
 
   /// Joystick only: hold the middle mouse button while steering.
-  final bool sprintMiddle;
+  final bool stickAsWheel;
 
   /// Normalized position inside the picture area.
   final double x;
@@ -78,7 +78,7 @@ class TouchButtonSpec {
     int? mouseButton,
     List<String>? stickLabels,
     bool? sprintShift,
-    bool? sprintMiddle,
+    bool? stickAsWheel,
     double? x,
     double? y,
     double? size,
@@ -93,7 +93,7 @@ class TouchButtonSpec {
       mouseButton: mouseButton ?? this.mouseButton,
       stickLabels: stickLabels ?? this.stickLabels,
       sprintShift: sprintShift ?? this.sprintShift,
-      sprintMiddle: sprintMiddle ?? this.sprintMiddle,
+      stickAsWheel: stickAsWheel ?? this.stickAsWheel,
       x: x ?? this.x,
       y: y ?? this.y,
       size: size ?? this.size,
@@ -110,7 +110,7 @@ class TouchButtonSpec {
     'mouseButton': mouseButton,
     'stickLabels': stickLabels,
     'sprintShift': sprintShift,
-    'sprintMiddle': sprintMiddle,
+    'stickAsWheel': stickAsWheel,
     'x': x,
     'y': y,
     'size': size,
@@ -130,7 +130,7 @@ class TouchButtonSpec {
       mouseButton: (json['mouseButton'] as num?)?.toInt() ?? 0,
       stickLabels: _stringList(json['stickLabels']),
       sprintShift: json['sprintShift'] == true,
-      sprintMiddle: json['sprintMiddle'] == true,
+      stickAsWheel: json['stickAsWheel'] == true,
       x: ((json['x'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0).toDouble(),
       y: ((json['y'] as num?)?.toDouble() ?? 0.85).clamp(0.0, 1.0).toDouble(),
       size: ((json['size'] as num?)?.toDouble() ?? 0.12).clamp(0.04, 0.4).toDouble(),
@@ -288,7 +288,7 @@ String describeTouchButton(TouchButtonSpec button) {
           : button.stickLabels.join(' / ');
       final mods = <String>[
         if (button.sprintShift) 'Shift',
-        if (button.sprintMiddle) OsmiumStrings.middleKey,
+        if (button.stickAsWheel) OsmiumStrings.wheelKey,
       ];
       return mods.isEmpty ? dirs : '$dirs + ${mods.join(' + ')}';
   }

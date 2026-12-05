@@ -619,10 +619,10 @@ class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet> {
             onChanged: (v) => apply(current.copyWith(sprintShift: v)),
           ),
           _detailSwitch(
-            label: OsmiumStrings.sprintMiddle,
-            value: current.sprintMiddle,
+            label: OsmiumStrings.stickAsWheel,
+            value: current.stickAsWheel,
             colors: colors,
-            onChanged: (v) => apply(current.copyWith(sprintMiddle: v)),
+            onChanged: (v) => apply(current.copyWith(stickAsWheel: v)),
           ),
         ],
         const SizedBox(height: 2),
