@@ -404,22 +404,33 @@
                                 <ToggleMenuFlyoutItem x:Name="VirtualMicMenuItem" Click="VirtualAudioMenuItem_Click" />
                                 <MenuFlyoutSeparator />
                                 <MenuFlyoutSubItem x:Name="MenuSubOutputVolume">
-                                    <RadioMenuFlyoutItem x:Name="OutputVolume25Item"
-                                                         GroupName="OutputVolumeGroup"
-                                                         Tag="25"
-                                                         Click="OutputVolumeMenuItem_Click" />
-                                    <RadioMenuFlyoutItem x:Name="OutputVolume50Item"
-                                                         GroupName="OutputVolumeGroup"
-                                                         Tag="50"
-                                                         Click="OutputVolumeMenuItem_Click" />
-                                    <RadioMenuFlyoutItem x:Name="OutputVolume75Item"
-                                                         GroupName="OutputVolumeGroup"
-                                                         Tag="75"
-                                                         Click="OutputVolumeMenuItem_Click" />
-                                    <RadioMenuFlyoutItem x:Name="OutputVolume100Item"
-                                                         GroupName="OutputVolumeGroup"
-                                                         Tag="100"
-                                                         Click="OutputVolumeMenuItem_Click" />
+                                    <MenuFlyoutItem x:Name="OutputVolumeSliderItem"
+                                                    Click="OutputVolumeSliderItem_Click">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon FontFamily="{StaticResource FluentIconsFont}"
+                                                      Glyph="&#xE15D;" />
+                                        </MenuFlyoutItem.Icon>
+                                        <FlyoutBase.AttachedFlyout>
+                                            <Flyout x:Name="OutputVolumeFlyout"
+                                                    Placement="Left"
+                                                    Opening="OutputVolumeFlyout_Opening">
+                                                <StackPanel Width="200" Spacing="8">
+                                                    <TextBlock x:Name="OutputVolumeValueText"
+                                                               Text="100%"
+                                                               FontSize="13"
+                                                               HorizontalAlignment="Center" />
+                                                    <Slider x:Name="OutputVolumeSlider"
+                                                            Minimum="0"
+                                                            Maximum="100"
+                                                            StepFrequency="1"
+                                                            TickFrequency="10"
+                                                            TickPlacement="BottomRight"
+                                                            Header=" " 
+                                                            ValueChanged="OutputVolumeSlider_ValueChanged" />
+                                                </StackPanel>
+                                            </Flyout>
+                                        </FlyoutBase.AttachedFlyout>
+                                    </MenuFlyoutItem>
                                 </MenuFlyoutSubItem>
                                 <ToggleMenuFlyoutItem x:Name="MuteOutputMenuItem"
                                                       Click="MuteOutputMenuItem_Click" />
