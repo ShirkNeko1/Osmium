@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../../../core/constants/osmium_constants.dart';
 import '../../../core/constants/osmium_strings.dart';
-import '../../../core/models/host_status.dart';
 import '../../../core/models/osmium_settings.dart';
 import '../../../core/models/touch_key_layout.dart';
 import '../../../core/theme/osmium_theme.dart';
@@ -647,11 +646,6 @@ class _AimPad extends StatelessWidget {
   }
 
   void _tapAt(Offset local, Size area) {
-    if (!tapAsTouch) {
-      // Plain click at the current cursor; no absolute move, so no drift.
-      controller.sendMouseClick(1);
-      return;
-    }
     final rect = _videoRect(area);
     final nx = ((local.dx - rect.left) / math.max(1.0, rect.width))
         .clamp(0.0, 1.0)
@@ -659,25 +653,19 @@ class _AimPad extends StatelessWidget {
     final ny = ((local.dy - rect.top) / math.max(1.0, rect.height))
         .clamp(0.0, 1.0)
         .toDouble();
-    // Rotate the client contact id so a quick second tap cannot collide with
-    // the previous tap's scheduled lift. The host allocates its own pointer
-    // id and tracks contacts by this client id.
-    final id = DateTime.now().microsecondsSinceEpoch % 8;
-    controller.sendTouch([
-      TouchContact(id: id, phase: TouchPhase.down, x: nx, y: ny),
-    ]);
-    // Keep the contact alive for a couple of frames (the host refreshes every
-    // 50ms) so the click is not coalesced away, then lift at the same spot.
-    Future<void>.delayed(const Duration(milliseconds: 90), () {
-      controller.sendTouch([
-        TouchContact(id: id, phase: TouchPhase.move, x: nx, y: ny),
-      ]);
-    });
-    Future<void>.delayed(const Duration(milliseconds: 140), () {
-      controller.sendTouch([
-        TouchContact(id: id, phase: TouchPhase.up, x: nx, y: ny),
-      ]);
-    });
+
+    if (!tapAsTouch) {
+      // Mouse mode: click at the current cursor, no absolute move, no drift.
+      controller.sendMouseClick(1);
+      return;
+    }
+
+    // Touch mode means "click exactly where I tapped". Native touch injection
+    // is unreliable in games: the host disables it for locked sessions and
+    // raw-input games ignore synthetic touch entirely. An absolute mouse move
+    // + click is what reliably lands on the tapped spot in a game.
+    controller.sendAbsoluteMouse(nx, ny);
+    controller.sendMouseClick(1);
   }
 
   @override
