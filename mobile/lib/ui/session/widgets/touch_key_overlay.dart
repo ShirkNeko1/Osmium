@@ -85,6 +85,9 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
   /// made dragging feel heavily damped.
   TouchButtonSpec? _draggingButton;
 
+  /// Button currently being resized via its corner handle.
+  TouchButtonSpec? _resizingButton;
+
   @override
   void dispose() {
     _releaseStickKeys();
@@ -249,6 +252,34 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     widget.onButtonsChanged(buttons);
   }
 
+  void _beginResize(TouchButtonSpec button) {
+    if (_resizingButton?.id != button.id) {
+      setState(() => _resizingButton = button);
+    }
+  }
+
+  void _updateResize(Offset delta, Size area) {
+    final current = _resizingButton;
+    if (current == null) return;
+    final base = math.min(area.width, area.height);
+    // Dragging the bottom-right handle outward grows the button. Use the
+    // diagonal projection so both horizontal and vertical drags work.
+    final grow = (delta.dx + delta.dy) / 2;
+    final nextSize =
+        (current.size + grow / math.max(1.0, base)).clamp(0.06, 0.34);
+    setState(() => _resizingButton = current.copyWith(size: nextSize));
+  }
+
+  void _endResize() {
+    final dropped = _resizingButton;
+    if (dropped == null) return;
+    setState(() => _resizingButton = null);
+    final buttons = widget.buttons
+        .map((b) => b.id == dropped.id ? dropped : b)
+        .toList();
+    widget.onButtonsChanged(buttons);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.enabled) return const SizedBox.shrink();
@@ -328,8 +359,11 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     );
   }
 
-  TouchButtonSpec _displayButton(TouchButtonSpec button) =>
-      _draggingButton?.id == button.id ? _draggingButton! : button;
+  TouchButtonSpec _displayButton(TouchButtonSpec button) {
+    if (_draggingButton?.id == button.id) return _draggingButton!;
+    if (_resizingButton?.id == button.id) return _resizingButton!;
+    return button;
+  }
 
   Widget _buildButton(
     BuildContext context,
@@ -341,27 +375,79 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     final left = button.x * area.width - diameter / 2;
     final top = button.y * area.height - diameter / 2;
 
+    Widget face;
     if (button.action == TouchButtonAction.joystick) {
-      return Positioned(
-        left: left,
-        top: top,
-        width: diameter,
-        height: diameter,
-        child: _StickPad(
-          button: button,
-          diameter: diameter,
+      face = _StickPad(
+        button: button,
+        diameter: diameter,
+        editing: widget.editing,
+        onDirection: (delta, radius) =>
+            _onStickDirection(button, delta, radius),
+        onRelease: _releaseStickKeys,
+        onBeginMove: () => _beginMove(button),
+        onMove: (delta) => _updateMove(delta, area),
+        onEndMove: _endMove,
+        onLongPress: () => widget.onEditButton?.call(button),
+        onTap: widget.editorOpen ? () => widget.onEditButton?.call(button) : null,
+      );
+    } else {
+      face = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.editorOpen
+            ? () => widget.onEditButton?.call(button)
+            : (widget.editing ? null : () => _trigger(button)),
+        onLongPress: () => widget.onEditButton?.call(button),
+        onPanStart: widget.editing ? (_) => _beginMove(button) : null,
+        onPanUpdate: widget.editing
+            ? (details) => _updateMove(details.delta, area)
+            : null,
+        onPanEnd: widget.editing ? (_) => _endMove() : null,
+        onPanCancel: widget.editing ? _endMove : null,
+        child: _ButtonFace(
+          label: button.label,
+          opacity: button.opacity,
           editing: widget.editing,
-          onDirection: (delta, radius) =>
-              _onStickDirection(button, delta, radius),
-          onRelease: _releaseStickKeys,
-          onBeginMove: () => _beginMove(button),
-          onMove: (delta) => _updateMove(delta, area),
-          onEndMove: _endMove,
-          onLongPress: () => widget.onEditButton?.call(button),
-          onTap: widget.editorOpen
-              ? () => widget.onEditButton?.call(button)
-              : null,
+          diameter: diameter,
         ),
+      );
+    }
+
+    // In picture-edit mode add a bottom-right handle for direct resizing.
+    // It sits outside the face so it never steals the move gesture.
+    if (widget.editing) {
+      face = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          face,
+          Positioned(
+            right: -6,
+            bottom: -6,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => _beginResize(button),
+              onPanUpdate: (details) => _updateResize(details.delta, area),
+              onPanEnd: (_) => _endResize(),
+              onPanCancel: _endResize,
+              child: Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: OsmiumColors.accentOnGlass,
+                  border: Border.all(color: Colors.black, width: 1.5),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black54, blurRadius: 4),
+                  ],
+                ),
+                child: const Icon(
+                  Icons.open_in_full,
+                  size: 13,
+                  color: Colors.black,
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     }
 
@@ -370,25 +456,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       top: top,
       width: diameter,
       height: diameter,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.editorOpen
-              ? () => widget.onEditButton?.call(button)
-              : (widget.editing ? null : () => _trigger(button)),
-          onLongPress: () => widget.onEditButton?.call(button),
-          onPanStart: widget.editing ? (_) => _beginMove(button) : null,
-          onPanUpdate: widget.editing
-              ? (details) => _updateMove(details.delta, area)
-              : null,
-          onPanEnd: widget.editing ? (_) => _endMove() : null,
-          onPanCancel: widget.editing ? _endMove : null,
-          child: _ButtonFace(
-          label: button.label,
-          opacity: button.opacity,
-          editing: widget.editing,
-          diameter: diameter,
-        ),
-      ),
+      child: face,
     );
   }
 }
