@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -74,8 +75,11 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
   /// interferes with a Shift pressed by another virtual button.
   bool _sprintShiftHeld = false;
 
-  /// Last stick offset while acting as a mouse wheel, to compute deltas.
-  Offset? _wheelLastOffset;
+  /// Current stick offset while acting as a mouse wheel. A timer keeps
+  /// scrolling while the stick is held off-center, like a real wheel.
+  Offset _wheelOffset = Offset.zero;
+  double _wheelRadius = 1.0;
+  Timer? _wheelTimer;
 
   /// Whether a tap on the picture sends a touch instead of a mouse click.
   bool _tapAsTouch = false;
@@ -90,6 +94,8 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
 
   @override
   void dispose() {
+    _wheelTimer?.cancel();
+    _wheelTimer = null;
     _releaseStickKeys();
     super.dispose();
   }
@@ -103,7 +109,9 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       widget.controller.sendKey(WinKeys.shift, false);
       _sprintShiftHeld = false;
     }
-    _wheelLastOffset = null;
+    _wheelTimer?.cancel();
+    _wheelTimer = null;
+    _wheelOffset = Offset.zero;
   }
 
   void _trigger(TouchButtonSpec button) {
@@ -132,20 +140,32 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     }
   }
 
-  void _onStickDirection(TouchButtonSpec button, Offset delta, double radius) {
-    // Wheel mode: the stick scrolls instead of pressing direction keys.
-    // Convert the stick's movement into wheel notches, with a small dead zone
-    // at center so resting the thumb does not scroll.
-    if (button.stickAsWheel) {
-      final last = _wheelLastOffset ?? Offset.zero;
-      final step = delta - last;
-      _wheelLastOffset = delta;
-      const dead = 3.0;
-      final dx = step.dx.abs() > dead ? step.dx.round() : 0;
-      final dy = step.dy.abs() > dead ? step.dy.round() : 0;
+  void _startWheelTimer() {
+    if (_wheelTimer != null) return;
+    // Mouse wheel needs Windows WHEEL_DELTA (120) units per notch. Fire every
+    // 40ms so a fully pushed stick scrolls ~1 notch/tick, scaling with how
+    // far the stick is tilted. Sign: stick up (dy<0) scrolls up (dy>0).
+    _wheelTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
+      if (!mounted) return;
+      final off = _wheelOffset;
+      if (off.distance < 2) return;
+      const notch = 120.0;
+      final dx = (off.dx / _wheelRadius * notch).round();
+      final dy = (-off.dy / _wheelRadius * notch).round();
       if (dx != 0 || dy != 0) {
         widget.controller.sendMouseWheel(dx: dx, dy: dy);
       }
+    });
+  }
+
+  void _onStickDirection(TouchButtonSpec button, Offset delta, double radius) {
+    // Wheel mode: the stick scrolls continuously while held off-center,
+    // like a real wheel. Speed scales with how far it is pushed; releasing
+    // (onRelease -> _releaseStickKeys) stops the timer.
+    if (button.stickAsWheel) {
+      _wheelOffset = delta;
+      _wheelRadius = math.max(1.0, radius);
+      _startWheelTimer();
       return;
     }
 
