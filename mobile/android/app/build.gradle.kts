@@ -35,7 +35,7 @@ android {
         }
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            // abiFilters supplied by build-android-arm64.ps1
         }
 
         externalNativeBuild {
