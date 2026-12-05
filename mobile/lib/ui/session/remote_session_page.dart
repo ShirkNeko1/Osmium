@@ -41,8 +41,8 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   bool _touchEditing = false;
   bool _touchEnabled = false;
   bool _touchGameMode = true;
-  String? _editingButtonId;
   bool _touchEditorOpen = false;
+  String? _focusButtonId;
 
   @override
   void initState() {
@@ -228,58 +228,17 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
 
   void _openTouchEditor() {
     if (!mounted) return;
-    setState(() => _touchEditorOpen = true);
-  }
-
-  /// Long-pressing a button opens a narrow side panel; the picture stays
-  /// interactive so the button can be dragged while the panel is open.
-  void _openButtonEditor(TouchButtonSpec button) {
-    if (!mounted) return;
     setState(() {
-      _editingButtonId = button.id;
-      // Edit mode keeps the button draggable so its position is changed
-      // directly on the picture instead of through sliders.
-      _touchEditing = true;
+      _touchEditorOpen = true;
+      _focusButtonId = null;
     });
   }
 
-  TouchButtonSpec? get _editingButton {
-    if (_editingButtonId == null) return null;
-    for (final button in _activeTouchButtons) {
-      if (button.id == _editingButtonId) return button;
-    }
-    return null;
-  }
-
-  void _updateEditingButton(TouchButtonSpec updated) {
-    final presets = _touchPresets
-        .map(
-          (p) => p.id == _touchActiveId
-              ? p.copyWith(
-                  buttons: p.buttons
-                      .map((b) => b.id == updated.id ? updated : b)
-                      .toList(),
-                )
-              : p,
-        )
-        .toList();
-    _commitOrStageTouchLayout(presets);
-  }
-
-  void _deleteEditingButton() {
-    final id = _editingButtonId;
-    if (id == null) return;
-    final presets = _touchPresets
-        .map(
-          (p) => p.id == _touchActiveId
-              ? p.copyWith(
-                  buttons: p.buttons.where((b) => b.id != id).toList(),
-                )
-              : p,
-        )
-        .toList();
-    _commitOrStageTouchLayout(presets);
-    if (mounted) setState(() => _editingButtonId = null);
+  /// Long press only means something while the layout editor is open: it
+  /// takes the editor to its level-2 view for that button.
+  void _openButtonEditor(TouchButtonSpec button) {
+    if (!mounted || !_touchEditorOpen) return;
+    setState(() => _focusButtonId = button.id);
   }
 
   void _toggleControlMode() {
@@ -356,11 +315,10 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         if (_touchEditorOpen) {
-          setState(() => _touchEditorOpen = false);
-          return;
-        }
-        if (_editingButtonId != null) {
-          setState(() => _editingButtonId = null);
+          setState(() {
+            _touchEditorOpen = false;
+            _focusButtonId = null;
+          });
           return;
         }
         if (_chatOpen) {
@@ -407,6 +365,14 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
               onOpenTouchEditor: _openTouchEditor,
               onEditTouchButton: _openButtonEditor,
               onApplyTouchEditing: _applyTouchEditing,
+              touchEditorOpen: _touchEditorOpen,
+              onCloseTouchEditor: () {
+                if (!mounted) return;
+                setState(() {
+                  _touchEditorOpen = false;
+                  _focusButtonId = null;
+                });
+              },
               onDisconnect: _exitSession,
               onRetry: _startConnect,
             ),
@@ -448,21 +414,12 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
                 },
                 onClose: () {
                   if (!mounted) return;
-                  setState(() => _touchEditorOpen = false);
+                  setState(() {
+                    _touchEditorOpen = false;
+                    _focusButtonId = null;
+                  });
                 },
-              ),
-            if (_editingButton != null && !_touchEditorOpen)
-              TouchButtonSidePanel(
-                button: _editingButton!,
-                onChanged: _updateEditingButton,
-                onDelete: _deleteEditingButton,
-                onClose: () => setState(() => _editingButtonId = null),
-                onToggleSprint: (value) => _updateEditingButton(
-                  _editingButton!.copyWith(sprintShift: value),
-                ),
-                onToggleMiddle: (value) => _updateEditingButton(
-                  _editingButton!.copyWith(sprintMiddle: value),
-                ),
+                focusButtonId: _focusButtonId,
               ),
           ],
         ),

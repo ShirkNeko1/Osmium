@@ -31,6 +31,8 @@ class TouchKeyOverlay extends StatefulWidget {
     this.devicePixelRatio = 1.0,
     this.onEditButton,
     this.onApply,
+    this.editorOpen = false,
+    this.onCloseEditor,
   });
 
   final RemoteSessionController controller;
@@ -44,6 +46,10 @@ class TouchKeyOverlay extends StatefulWidget {
 
   /// Floating Apply button in edit mode: commits staged edits and exits.
   final VoidCallback? onApply;
+
+  /// When the layout editor is open, tapping empty picture closes it.
+  final bool editorOpen;
+  final VoidCallback? onCloseEditor;
 
   /// In game mode the free side of the screen steers with a drag (relative
   /// mouse movement) and clicks on tap.
@@ -286,6 +292,16 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
                   onTap: () => setState(() => _tapAsTouch = !_tapAsTouch),
                 ),
               ),
+            // While the editor is open, this sits above the look pad but
+            // below the buttons: empty taps close the editor, button taps
+            // still reach the buttons (and open their level-2 view).
+            if (widget.editorOpen)
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onCloseEditor,
+                ),
+              ),
             for (final button in widget.buttons)
               _buildButton(context, _displayButton(button), area, base),
             // Explicit commit: edits stay staged until this button is tapped.
@@ -343,6 +359,9 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
           onMove: (delta) => _updateMove(delta, area),
           onEndMove: _endMove,
           onLongPress: () => widget.onEditButton?.call(button),
+          onTap: widget.editorOpen
+              ? () => widget.onEditButton?.call(button)
+              : null,
         ),
       );
     }
@@ -354,7 +373,9 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       height: diameter,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.editing ? null : () => _trigger(button),
+          onTap: widget.editorOpen
+              ? () => widget.onEditButton?.call(button)
+              : (widget.editing ? null : () => _trigger(button)),
           onLongPress: () => widget.onEditButton?.call(button),
           onPanStart: widget.editing ? (_) => _beginMove(button) : null,
           onPanUpdate: widget.editing
@@ -435,6 +456,7 @@ class _StickPad extends StatefulWidget {
     this.onBeginMove,
     this.onEndMove,
     this.onLongPress,
+    this.onTap,
   });
 
   final TouchButtonSpec button;
@@ -446,6 +468,7 @@ class _StickPad extends StatefulWidget {
   final VoidCallback? onBeginMove;
   final VoidCallback? onEndMove;
   final VoidCallback? onLongPress;
+  final VoidCallback? onTap;
 
   @override
   State<_StickPad> createState() => _StickPadState();
@@ -479,6 +502,7 @@ class _StickPadState extends State<_StickPad> {
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
       onLongPress: widget.onLongPress,
       onPanStart: widget.editing
           ? (_) => widget.onBeginMove?.call()

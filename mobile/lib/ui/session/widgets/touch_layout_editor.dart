@@ -98,6 +98,7 @@ class TouchLayoutEditorSheet extends StatefulWidget {
     required this.onEnabledChanged,
     required this.onGameModeChanged,
     required this.onClose,
+    this.focusButtonId,
   });
 
   final List<TouchLayoutPreset> presets;
@@ -115,12 +116,19 @@ class TouchLayoutEditorSheet extends StatefulWidget {
   final ValueChanged<bool> onGameModeChanged;
   final VoidCallback onClose;
 
+  /// Set by the page when a button is long-pressed while this editor is open;
+  /// the editor then shows its detail (level-2) view for that button.
+  final String? focusButtonId;
+
   @override
   State<TouchLayoutEditorSheet> createState() => _TouchLayoutEditorSheetState();
 }
 
 class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet> {
   int _counter = 0;
+
+  /// Non-null while the level-2 single-button view is shown.
+  String? _detailButtonId;
 
   // Modal routes are inserted above the session page, so they keep the values
   // they were opened with even when the page rebuilds. Keep the switches bound
@@ -142,6 +150,10 @@ class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet> {
       _presets = List.of(widget.presets);
     }
     if (oldWidget.activeId != widget.activeId) _activeId = widget.activeId;
+    if (widget.focusButtonId != null &&
+        widget.focusButtonId != oldWidget.focusButtonId) {
+      setState(() => _detailButtonId = widget.focusButtonId);
+    }
   }
 
   static bool _samePresets(List<TouchLayoutPreset> a, List<TouchLayoutPreset> b) {
@@ -312,19 +324,16 @@ class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = OsmiumTheme.darkColors();
-    final preset = _active;
-
     return _SessionDarkTheme(
       child: Align(
         alignment: Alignment.centerRight,
         child: Container(
-        width: 320,
-        margin: EdgeInsets.only(
-          top: MediaQuery.paddingOf(context).top + 8,
-          // Leave room for the right rail to avoid the overlap.
-          right: 82,
-          bottom: 8,
+          width: 320,
+          margin: EdgeInsets.only(
+            top: MediaQuery.paddingOf(context).top + 8,
+            // Leave room for the right rail to avoid the overlap.
+            right: 82,
+            bottom: 8,
           ),
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(context).height * 0.94,
@@ -341,10 +350,23 @@ class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet> {
           child: SingleChildScrollView(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+              child: _detailButtonId != null
+                  ? _buildDetailView(context)
+                  : _buildMainView(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMainView(BuildContext context) {
+    final colors = OsmiumTheme.darkColors();
+    final preset = _active;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
             Row(
               children: [
                 Text(
@@ -487,12 +509,149 @@ class _TouchLayoutEditorSheetState extends State<TouchLayoutEditorSheet> {
                       ),
                     ),
                   ),
-              ],
+      ],
+    );
+  }
+
+  Widget _buildDetailView(BuildContext context) {
+    final colors = OsmiumTheme.darkColors();
+    final id = _detailButtonId!;
+    TouchButtonSpec? button;
+    for (final b in _active.buttons) {
+      if (b.id == id) {
+        button = b;
+        break;
+      }
+    }
+    if (button == null) {
+      // The button was removed elsewhere; go back to the main view.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _detailButtonId = null);
+      });
+      return const SizedBox.shrink();
+    }
+    final current = button;
+
+    void apply(TouchButtonSpec next) {
+      final presets = _presets
+          .map(
+            (p) => p.id == _activeId
+                ? p.copyWith(
+                    buttons: p.buttons
+                        .map((b) => b.id == next.id ? next : b)
+                        .toList(),
+                  )
+                : p,
+          )
+          .toList();
+      _emit(presets, _activeId);
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              icon: const Icon(Icons.arrow_back, size: 18),
+              color: colors.onSurface,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              onPressed: () => setState(() => _detailButtonId = null),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              OsmiumStrings.editButton,
+              style: TextStyle(
+                color: colors.onSurface,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
               ),
             ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          describeTouchButton(current),
+          style: TextStyle(fontSize: 13, color: colors.onSurface),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          OsmiumStrings.dragToReposition,
+          style: TextStyle(
+            fontSize: 11,
+            color: colors.onSurface.withValues(alpha: 0.75),
           ),
         ),
-      ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.keyboard_outlined, size: 18),
+          label: Text(OsmiumStrings.changeBinding),
+          onPressed: () async {
+            final binding = await showModalBottomSheet<TouchBinding>(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: Colors.transparent,
+              builder: (_) => const _KeyPickerSheet(),
+            );
+            if (binding == null || !mounted) return;
+            apply(current.copyWith(
+              label: binding.label,
+              action: binding.action,
+              keyLabel: binding.keyLabel,
+              comboLabels: binding.comboLabels,
+              mouseButton: binding.mouseButton,
+              stickLabels: binding.stickLabels,
+              size: binding.action == TouchButtonAction.joystick &&
+                      current.size < 0.20
+                  ? 0.20
+                  : current.size,
+            ));
+          },
+        ),
+        if (current.action == TouchButtonAction.joystick) ...[
+          const SizedBox(height: 2),
+          _detailSwitch(
+            label: OsmiumStrings.sprintShift,
+            value: current.sprintShift,
+            colors: colors,
+            onChanged: (v) => apply(current.copyWith(sprintShift: v)),
+          ),
+          _detailSwitch(
+            label: OsmiumStrings.sprintMiddle,
+            value: current.sprintMiddle,
+            colors: colors,
+            onChanged: (v) => apply(current.copyWith(sprintMiddle: v)),
+          ),
+        ],
+        const SizedBox(height: 2),
+        TextButton.icon(
+          icon: const Icon(Icons.delete_outline, size: 18),
+          label: Text(OsmiumStrings.deleteButton),
+          style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+          onPressed: () {
+            _removeButton(current.id);
+            setState(() => _detailButtonId = null);
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _detailSwitch({
+    required String label,
+    required bool value,
+    required MiuixColors colors,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(label, style: TextStyle(fontSize: 12, color: colors.onSurface)),
+        ),
+        Switch(value: value, onChanged: onChanged),
+      ],
     );
   }
 }
@@ -861,167 +1020,6 @@ class _KeyPickerSheetState extends State<_KeyPickerSheet> {
 /// so the button can be dragged to a new position while this panel is open.
 /// Binding changes and deletion happen here; size/opacity sliders were removed
 /// because they covered the game and were hard to read in the dark theme.
-class TouchButtonSidePanel extends StatelessWidget {
-  const TouchButtonSidePanel({
-    super.key,
-    required this.button,
-    required this.onChanged,
-    required this.onDelete,
-    required this.onClose,
-    required this.onToggleSprint,
-    required this.onToggleMiddle,
-  });
-
-  final TouchButtonSpec button;
-  final ValueChanged<TouchButtonSpec> onChanged;
-  final VoidCallback onDelete;
-  final VoidCallback onClose;
-  final ValueChanged<bool> onToggleSprint;
-  final ValueChanged<bool> onToggleMiddle;
-
-  Future<void> _changeBinding(BuildContext context) async {
-    final binding = await showModalBottomSheet<TouchBinding>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => const _KeyPickerSheet(),
-    );
-    if (binding == null || !context.mounted) return;
-    onChanged(button.copyWith(
-      label: binding.label,
-      action: binding.action,
-      keyLabel: binding.keyLabel,
-      comboLabels: binding.comboLabels,
-      mouseButton: binding.mouseButton,
-      stickLabels: binding.stickLabels,
-      size: binding.action == TouchButtonAction.joystick && button.size < 0.20
-          ? 0.20
-          : button.size,
-    ));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = OsmiumTheme.darkColors();
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Container(
-        width: 232,
-        margin: EdgeInsets.only(
-          top: MediaQuery.paddingOf(context).top + 56,
-          // Stay clear of the 74px right rail so the two never overlap.
-          right: 82,
-          bottom: 12,
-        ),
-        decoration: BoxDecoration(
-          // Opaque: the game picture behind a translucent panel made the
-          // small labels unreadable.
-          color: const Color(0xFF151A24),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: OsmiumColors.sessionGlassBorder,
-            width: 0.8,
-          ),
-        ),
-        child: _SessionDarkTheme(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      OsmiumStrings.editButton,
-                      style: TextStyle(
-                        color: colors.onSurface,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 18),
-                    color: colors.onSurface,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 32,
-                      height: 32,
-                    ),
-                    onPressed: onClose,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                describeTouchButton(button),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: colors.onSurface,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                OsmiumStrings.dragToReposition,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: colors.onSurface.withValues(alpha: 0.75),
-                ),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.keyboard_outlined, size: 18),
-                label: Text(OsmiumStrings.changeBinding),
-                onPressed: () => _changeBinding(context),
-              ),
-              if (button.action == TouchButtonAction.joystick) ...[
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        OsmiumStrings.sprintShift,
-                        style: TextStyle(fontSize: 12, color: colors.onSurface),
-                      ),
-                    ),
-                    Switch(
-                      value: button.sprintShift,
-                      onChanged: onToggleSprint,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        OsmiumStrings.sprintMiddle,
-                        style: TextStyle(fontSize: 12, color: colors.onSurface),
-                      ),
-                    ),
-                    Switch(
-                      value: button.sprintMiddle,
-                      onChanged: onToggleMiddle,
-                    ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 2),
-              TextButton.icon(
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: Text(OsmiumStrings.deleteButton),
-                style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
-                onPressed: onDelete,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _KeyChip extends StatelessWidget {
   const _KeyChip({required this.label, required this.onTap});
 
