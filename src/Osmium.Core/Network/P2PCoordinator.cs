@@ -486,6 +486,8 @@ public sealed partial class P2PCoordinator : IDisposable
     private OsmiumHostDriverConfirmDelegate? _hostDriverConfirmDelegate;
     private OsmiumAuxDataDelegate? _hostAuxDataDelegate;
     private AuxTransferChannel? _hostAuxChannel;
+    private PortForwardChannel? _hostPortForwardChannel;
+    private RemoteFileChannel? _hostRemoteFileChannel;
     private CancellationTokenSource? _hostClipboardWatchCts;
     private volatile bool _hostViewOnlySession;
     private volatile bool _hostRemoteSharedClipboardEnabled;

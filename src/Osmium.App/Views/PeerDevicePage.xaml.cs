@@ -187,8 +187,21 @@ public sealed partial class PeerDevicePage : Page
         MetaIpLabel.Text = LocalizationService.GetString("Peer_MetaIp");
         MetaActiveLabel.Text = LocalizationService.GetString("Peer_MetaLastActive");
 
+        PortForwardCardTitle.Text = LocalizationService.GetString("PortForward_CardTitle");
+        PortForwardCardSubtitle.Text = LocalizationService.GetString("PortForward_CardSubtitle");
+        PortForwardCardBtn.Content = LocalizationService.GetString("PortForward_CardButton");
+        RemoteFilesCardTitle.Text = LocalizationService.GetString("RemoteFiles_CardTitle");
+        RemoteFilesCardSubtitle.Text = LocalizationService.GetString("RemoteFiles_CardSubtitle");
+        RemoteFilesCardBtn.Content = LocalizationService.GetString("RemoteFiles_CardButton");
+
         UpdateDockCooldownState();
     }
+
+    private void OpenPortForward_Click(object sender, RoutedEventArgs e)
+        => Frame.Navigate(typeof(PortForwardPage), _targetDeviceId);
+
+    private void OpenRemoteFiles_Click(object sender, RoutedEventArgs e)
+        => Frame.Navigate(typeof(RemoteFilesPage), _targetDeviceId);
 
     private void WallpaperConnectBtn_PointerEntered(object sender, PointerRoutedEventArgs e)
     {

@@ -1179,4 +1179,71 @@
   <data name="Host_RowPopupWindowOnConnectDesc" xml:space="preserve"><value>Automatically restore and show the Osmium main window whenever this computer is remotely controlled (off by default)</value></data>
   <data name="Host_RowPopupWindowOnlyNonSameAccount" xml:space="preserve"><value>Skip popup for same-account connections</value></data>
   <data name="Host_RowPopupWindowOnlyNonSameAccountDesc" xml:space="preserve"><value>Do not pop up the app window when a device signed into the same account connects; only pop up for other users</value></data>
-</root>
+  <data name="Common_Back" xml:space="preserve"><value>Back</value></data>
+  <data name="Common_Save" xml:space="preserve"><value>Save</value></data>
+  <data name="PortForward_CardTitle" xml:space="preserve"><value>Port forwarding</value></data>
+  <data name="PortForward_CardSubtitle" xml:space="preserve"><value>TCP / UDP forwarding in both directions with SOCKS5 and HTTP proxy entry points (connect to the device first)</value></data>
+  <data name="PortForward_CardButton" xml:space="preserve"><value>Manage</value></data>
+  <data name="PortForward_Title" xml:space="preserve"><value>Port forwarding</value></data>
+  <data name="PortForward_StateConnected" xml:space="preserve"><value>Session connected</value></data>
+  <data name="PortForward_StateOffline" xml:space="preserve"><value>Not connected</value></data>
+  <data name="PortForward_StateListening" xml:space="preserve"><value>Listening</value></data>
+  <data name="PortForward_StateStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="PortForward_StateFailed" xml:space="preserve"><value>Failed</value></data>
+  <data name="PortForward_StateNoSession" xml:space="preserve"><value>Inactive</value></data>
+  <data name="PortForward_ProxyTitle" xml:space="preserve"><value>Proxy entry points</value></data>
+  <data name="PortForward_ProxySubtitle" xml:space="preserve"><value>Serve SOCKS5 and HTTP proxies on this machine's loopback and route traffic through the active remote session</value></data>
+  <data name="PortForward_ProxyHint" xml:space="preserve"><value>Proxies listen on 127.0.0.1 and are only reachable from this machine. Changes apply immediately.</value></data>
+  <data name="PortForward_RulesTitle" xml:space="preserve"><value>Forwarding rules</value></data>
+  <data name="PortForward_RulesSubtitle" xml:space="preserve"><value>Local→remote listens here, remote→local listens on the peer. Rules start automatically when you connect.</value></data>
+  <data name="PortForward_AddRule" xml:space="preserve"><value>Add rule</value></data>
+  <data name="PortForward_OfflineNotice" xml:space="preserve"><value>Port forwarding rides on the remote session. Connect to the device before enabling rules.</value></data>
+  <data name="PortForward_GoConnect" xml:space="preserve"><value>Connect</value></data>
+  <data name="PortForward_EmptyRules" xml:space="preserve"><value>No rules yet. Use “Add rule” to create the first one.</value></data>
+  <data name="PortForward_DirectionLocalToRemote" xml:space="preserve"><value>Listen locally → forward to remote (ssh -L)</value></data>
+  <data name="PortForward_DirectionRemoteToLocal" xml:space="preserve"><value>Listen remotely → forward to local (ssh -R)</value></data>
+  <data name="PortForward_RuleName" xml:space="preserve"><value>Name (optional)</value></data>
+  <data name="PortForward_ListenPort" xml:space="preserve"><value>Listen port</value></data>
+  <data name="PortForward_TargetHost" xml:space="preserve"><value>Target host</value></data>
+  <data name="PortForward_TargetPort" xml:space="preserve"><value>Target port</value></data>
+  <data name="PortForward_ErrorTargetHost" xml:space="preserve"><value>Enter a target host</value></data>
+  <data name="RemoteFiles_CardTitle" xml:space="preserve"><value>File transfer</value></data>
+  <data name="RemoteFiles_CardSubtitle" xml:space="preserve"><value>Two panes: remote on the left, this PC on the right. Select all or drag between them to copy</value></data>
+  <data name="RemoteFiles_CardButton" xml:space="preserve"><value>Open</value></data>
+  <data name="RemoteFiles_Title" xml:space="preserve"><value>File transfer</value></data>
+  <data name="RemoteFiles_Upload" xml:space="preserve"><value>Upload</value></data>
+  <data name="RemoteFiles_NewFolder" xml:space="preserve"><value>New folder</value></data>
+  <data name="RemoteFiles_Download" xml:space="preserve"><value>Download</value></data>
+  <data name="RemoteFiles_Rename" xml:space="preserve"><value>Rename</value></data>
+  <data name="RemoteFiles_Delete" xml:space="preserve"><value>Delete</value></data>
+  <data name="RemoteFiles_Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="RemoteFiles_Empty" xml:space="preserve"><value>This folder is empty</value></data>
+  <data name="RemoteFiles_OfflineNotice" xml:space="preserve"><value>File browsing rides on the remote session. Connect to the device first.</value></data>
+  <data name="RemoteFiles_RootHint" xml:space="preserve"><value>Browse every drive and path on the peer in both directions; upload and download are unrestricted.</value></data>
+  <data name="RemoteFiles_Root" xml:space="preserve"><value>This PC</value></data>
+  <data name="RemoteFiles_SavedFmt" xml:space="preserve"><value>Saved to {0}</value></data>
+  <data name="RemoteFiles_FolderName" xml:space="preserve"><value>Folder name</value></data>
+  <data name="RemoteFiles_NewName" xml:space="preserve"><value>New name</value></data>
+  <data name="RemoteFiles_DeleteConfirmFmt" xml:space="preserve"><value>Delete “{0}”? This cannot be undone.</value></data>
+  <data name="RemoteFiles_ErrorTitle" xml:space="preserve"><value>File operation failed</value></data>
+  <data name="RemoteFiles_RemotePane" xml:space="preserve"><value>Remote PC</value></data>
+  <data name="RemoteFiles_LocalPane" xml:space="preserve"><value>This PC</value></data>
+  <data name="RemoteFiles_CopyToLocal" xml:space="preserve"><value>Copy to this PC</value></data>
+  <data name="RemoteFiles_CopyToRemote" xml:space="preserve"><value>Copy to remote</value></data>
+  <data name="RemoteFiles_CopyToLocalHint" xml:space="preserve"><value>Copy the selection on the left into the right pane's folder</value></data>
+  <data name="RemoteFiles_CopyToRemoteHint" xml:space="preserve"><value>Copy the selection on the right into the left pane's folder</value></data>
+  <data name="RemoteFiles_SelectAll" xml:space="preserve"><value>Select all</value></data>
+  <data name="RemoteFiles_Up" xml:space="preserve"><value>Up one level</value></data>
+  <data name="RemoteFiles_EditPath" xml:space="preserve"><value>Type a path</value></data>
+  <data name="RemoteFiles_Drives" xml:space="preserve"><value>Devices and drives</value></data>
+  <data name="RemoteFiles_FreeOfTotalFmt" xml:space="preserve"><value>{0} free of {1}</value></data>
+  <data name="RemoteFiles_CapacityUnknown" xml:space="preserve"><value>Capacity unknown</value></data>
+  <data name="RemoteFiles_PickDrive" xml:space="preserve"><value>Pick a drive to start browsing</value></data>
+  <data name="RemoteFiles_PickDriveFirst" xml:space="preserve"><value>Open a drive first</value></data>
+  <data name="RemoteFiles_DropHere" xml:space="preserve"><value>Drop to copy here</value></data>
+  <data name="RemoteFiles_ItemCountFmt" xml:space="preserve"><value>{0} items</value></data>
+  <data name="RemoteFiles_NewFolderDefault" xml:space="preserve"><value>New folder</value></data>
+  <data name="RemoteFiles_CopyingFmt" xml:space="preserve"><value>Copying {0}</value></data>
+  <data name="RemoteFiles_CopiedFmt" xml:space="preserve"><value>Copied {0} items</value></data>
+  <data name="RemoteFiles_CopyFailedFmt" xml:space="preserve"><value>Copied {0}, failed {1}: {2}</value></data>
+  <data name="RemoteFiles_NoSelection" xml:space="preserve"><value>Select the items to copy first</value></data></root>

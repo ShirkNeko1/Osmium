@@ -920,25 +920,43 @@ public sealed partial class P2PCoordinator : IDisposable
                         : s.PreferredEncoderGpuId.Trim()
                 };
 
+                PortForwardChannel? portForwardChannel = null;
+                RemoteFileChannel? remoteFileChannel = null;
+
+                Func<byte[], int, bool> hostSendAux = (data, len) =>
+                {
+                    _hostNativeHandleLock.EnterReadLock();
+                    try
+                    {
+                        IntPtr h;
+                        lock (_hostLock) h = _activeHostHandle;
+                        if (h == IntPtr.Zero) return false;
+                        return NativeMethods.Osmium_HostSendAuxData(h, data, len) != 0;
+                    }
+                    finally
+                    {
+                        _hostNativeHandleLock.ExitReadLock();
+                    }
+                };
+
                 AuxTransferChannel? auxChannel = new AuxTransferChannel(
                     isController: false,
-                    sendRaw: (data, len) =>
-                    {
-                        _hostNativeHandleLock.EnterReadLock();
-                        try
-                        {
-                            IntPtr h;
-                            lock (_hostLock) h = _activeHostHandle;
-                            if (h == IntPtr.Zero) return false;
-                            return NativeMethods.Osmium_HostSendAuxData(h, data, len) != 0;
-                        }
-                        finally
-                        {
-                            _hostNativeHandleLock.ExitReadLock();
-                        }
-                    },
+                    sendRaw: hostSendAux,
                     log: _log,
                     reliableUnderlyingTransport: reliableUnderlying);
+
+                portForwardChannel = new PortForwardChannel(
+                    isController: false,
+                    sendRaw: hostSendAux,
+                    log: _log,
+                    hostAllowsForward: () => !_hostViewOnlySession && _settings.Settings.HostAllowPortForward);
+
+                remoteFileChannel = new RemoteFileChannel(
+                    isController: false,
+                    sendRaw: hostSendAux,
+                    log: _log,
+                    hostRootProvider: () => _settings.Settings.RemoteFileRoot,
+                    hostAllowsFiles: () => !_hostViewOnlySession && _settings.Settings.HostAllowRemoteFiles);
 
                 auxChannel.GetHostAllowsFileTransfer = () =>
                     !_hostViewOnlySession && _settings.Settings.HostAllowFileTransfer;
@@ -1041,11 +1059,15 @@ public sealed partial class P2PCoordinator : IDisposable
                 _hostAuxDataDelegate = (dataPtr, length) =>
                 {
                     if (dataPtr == IntPtr.Zero || length <= 0) return;
+                    var pf = Volatile.Read(ref _hostPortForwardChannel);
+                    var rf = Volatile.Read(ref _hostRemoteFileChannel);
                     var ch = Volatile.Read(ref _hostAuxChannel);
-                    if (ch == null) return;
+                    if (pf == null && rf == null && ch == null) return;
                     byte[] copy = new byte[length];
                     System.Runtime.InteropServices.Marshal.Copy(dataPtr, copy, 0, length);
-                    ch.HandleIncomingPacket(copy);
+                    if (pf != null && pf.HandleIncomingPacket(copy)) return;
+                    if (rf != null && rf.HandleIncomingPacket(copy)) return;
+                    ch?.HandleIncomingPacket(copy);
                 };
 
                 var callbacks = new OsmiumHostCallbacks
@@ -1069,11 +1091,13 @@ public sealed partial class P2PCoordinator : IDisposable
                     return;
                 }
 
+                Volatile.Write(ref _hostPortForwardChannel, portForwardChannel);
+                Volatile.Write(ref _hostRemoteFileChannel, remoteFileChannel);
                 Volatile.Write(ref _hostAuxChannel, auxChannel);
                 if (NativeMethods.Osmium_StartHostSession(transport, in hostCfg, in negotiatedProfile, in callbacks,
                         out IntPtr hostHandle) == 0)
                 {
-                    Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
+                    DisposeHostDataChannels();
                     return;
                 }
 
@@ -1324,7 +1348,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
                     if (transport != IntPtr.Zero)
                     {
-                        Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
+                        DisposeHostDataChannels();
                         hostRelay?.Dispose();
                         hostWebRtc?.Dispose();
                         NativeMethods.Osmium_DestroyTransport(transport);
@@ -1575,6 +1599,14 @@ public sealed partial class P2PCoordinator : IDisposable
         }, ct);
     }
 
+    /// <summary>Tears down the auxiliary lanes (clipboard, port forwarding, remote files) together.</summary>
+    private void DisposeHostDataChannels()
+    {
+        Interlocked.Exchange(ref _hostPortForwardChannel, null)?.Dispose();
+        Interlocked.Exchange(ref _hostRemoteFileChannel, null)?.Dispose();
+        Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
+    }
+
     private void StopHostClipboardWatcher()
     {
         var cts = Interlocked.Exchange(ref _hostClipboardWatchCts, null);
@@ -1677,7 +1709,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
         ClearActiveChatContext(sid);
         StopHostClipboardWatcher();
-        Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
+        DisposeHostDataChannels();
 
         if (handle != IntPtr.Zero)
         {

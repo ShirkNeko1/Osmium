@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
     <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
@@ -1179,4 +1179,71 @@
   <data name="Host_RowPopupWindowOnConnectDesc" xml:space="preserve"><value>开启后，每次被远程连接时自动从托盘或后台弹出并显示Osmium主窗口</value></data>
   <data name="Host_RowPopupWindowOnlyNonSameAccount" xml:space="preserve"><value>同账户远程不弹出</value></data>
   <data name="Host_RowPopupWindowOnlyNonSameAccountDesc" xml:space="preserve"><value>开启后，登录同一账号的设备远程连接时不弹出窗口，仅其他非同账户用户连接时自动弹出软件窗口</value></data>
-</root>
+  <data name="Common_Back" xml:space="preserve"><value>返回</value></data>
+  <data name="Common_Save" xml:space="preserve"><value>保存</value></data>
+  <data name="PortForward_CardTitle" xml:space="preserve"><value>端口转发</value></data>
+  <data name="PortForward_CardSubtitle" xml:space="preserve"><value>TCP / UDP 双向转发，并提供 SOCKS5 与 HTTP 代理入口（需先连接该设备）</value></data>
+  <data name="PortForward_CardButton" xml:space="preserve"><value>管理</value></data>
+  <data name="PortForward_Title" xml:space="preserve"><value>端口转发</value></data>
+  <data name="PortForward_StateConnected" xml:space="preserve"><value>会话已连接</value></data>
+  <data name="PortForward_StateOffline" xml:space="preserve"><value>未连接设备</value></data>
+  <data name="PortForward_StateListening" xml:space="preserve"><value>监听中</value></data>
+  <data name="PortForward_StateStopped" xml:space="preserve"><value>已停止</value></data>
+  <data name="PortForward_StateFailed" xml:space="preserve"><value>失败</value></data>
+  <data name="PortForward_StateNoSession" xml:space="preserve"><value>未启动</value></data>
+  <data name="PortForward_ProxyTitle" xml:space="preserve"><value>代理入口</value></data>
+  <data name="PortForward_ProxySubtitle" xml:space="preserve"><value>在本机回环地址上提供 SOCKS5 与 HTTP 代理，流量经当前远程会话转发到对端网络</value></data>
+  <data name="PortForward_ProxyHint" xml:space="preserve"><value>提示：代理监听在本机 127.0.0.1，仅本机程序可用；修改后立即生效。</value></data>
+  <data name="PortForward_RulesTitle" xml:space="preserve"><value>转发规则</value></data>
+  <data name="PortForward_RulesSubtitle" xml:space="preserve"><value>“本机→远端”在本机监听，“远端→本机”在对端监听；规则会在连接该设备时自动启用</value></data>
+  <data name="PortForward_AddRule" xml:space="preserve"><value>新增规则</value></data>
+  <data name="PortForward_OfflineNotice" xml:space="preserve"><value>端口转发依附于远程会话，请先连接到该设备后再启用规则。</value></data>
+  <data name="PortForward_GoConnect" xml:space="preserve"><value>去连接</value></data>
+  <data name="PortForward_EmptyRules" xml:space="preserve"><value>还没有转发规则，点击“新增规则”创建第一条。</value></data>
+  <data name="PortForward_DirectionLocalToRemote" xml:space="preserve"><value>本机监听 → 转发到远端（类似 ssh -L）</value></data>
+  <data name="PortForward_DirectionRemoteToLocal" xml:space="preserve"><value>远端监听 → 转发到本机（类似 ssh -R）</value></data>
+  <data name="PortForward_RuleName" xml:space="preserve"><value>名称（可选）</value></data>
+  <data name="PortForward_ListenPort" xml:space="preserve"><value>监听端口</value></data>
+  <data name="PortForward_TargetHost" xml:space="preserve"><value>目标地址</value></data>
+  <data name="PortForward_TargetPort" xml:space="preserve"><value>目标端口</value></data>
+  <data name="PortForward_ErrorTargetHost" xml:space="preserve"><value>请填写目标地址</value></data>
+  <data name="RemoteFiles_CardTitle" xml:space="preserve"><value>文件传输</value></data>
+  <data name="RemoteFiles_CardSubtitle" xml:space="preserve"><value>左侧远端、右侧本机双栏浏览，可全选或直接拖拽互相复制</value></data>
+  <data name="RemoteFiles_CardButton" xml:space="preserve"><value>打开</value></data>
+  <data name="RemoteFiles_Title" xml:space="preserve"><value>文件传输</value></data>
+  <data name="RemoteFiles_Upload" xml:space="preserve"><value>上传</value></data>
+  <data name="RemoteFiles_NewFolder" xml:space="preserve"><value>新建文件夹</value></data>
+  <data name="RemoteFiles_Download" xml:space="preserve"><value>下载</value></data>
+  <data name="RemoteFiles_Rename" xml:space="preserve"><value>重命名</value></data>
+  <data name="RemoteFiles_Delete" xml:space="preserve"><value>删除</value></data>
+  <data name="RemoteFiles_Refresh" xml:space="preserve"><value>刷新</value></data>
+  <data name="RemoteFiles_Empty" xml:space="preserve"><value>这个目录是空的</value></data>
+  <data name="RemoteFiles_OfflineNotice" xml:space="preserve"><value>文件浏览依附于远程会话，请先连接到该设备。</value></data>
+  <data name="RemoteFiles_RootHint" xml:space="preserve"><value>双向浏览对端的全部磁盘与路径，上传、下载均可，不再限制在共享目录内。</value></data>
+  <data name="RemoteFiles_Root" xml:space="preserve"><value>此电脑</value></data>
+  <data name="RemoteFiles_SavedFmt" xml:space="preserve"><value>已保存到 {0}</value></data>
+  <data name="RemoteFiles_FolderName" xml:space="preserve"><value>文件夹名称</value></data>
+  <data name="RemoteFiles_NewName" xml:space="preserve"><value>新名称</value></data>
+  <data name="RemoteFiles_DeleteConfirmFmt" xml:space="preserve"><value>确定删除“{0}”吗？此操作不可撤销。</value></data>
+  <data name="RemoteFiles_ErrorTitle" xml:space="preserve"><value>文件操作失败</value></data>
+  <data name="RemoteFiles_RemotePane" xml:space="preserve"><value>远程电脑</value></data>
+  <data name="RemoteFiles_LocalPane" xml:space="preserve"><value>我的电脑</value></data>
+  <data name="RemoteFiles_CopyToLocal" xml:space="preserve"><value>复制到本机</value></data>
+  <data name="RemoteFiles_CopyToRemote" xml:space="preserve"><value>复制到远端</value></data>
+  <data name="RemoteFiles_CopyToLocalHint" xml:space="preserve"><value>把左侧选中的项目复制到右侧当前位置</value></data>
+  <data name="RemoteFiles_CopyToRemoteHint" xml:space="preserve"><value>把右侧选中的项目复制到左侧当前位置</value></data>
+  <data name="RemoteFiles_SelectAll" xml:space="preserve"><value>全选</value></data>
+  <data name="RemoteFiles_Up" xml:space="preserve"><value>上一级</value></data>
+  <data name="RemoteFiles_EditPath" xml:space="preserve"><value>输入路径</value></data>
+  <data name="RemoteFiles_Drives" xml:space="preserve"><value>设备和驱动器</value></data>
+  <data name="RemoteFiles_FreeOfTotalFmt" xml:space="preserve"><value>{0} 可用，共 {1}</value></data>
+  <data name="RemoteFiles_CapacityUnknown" xml:space="preserve"><value>容量未知</value></data>
+  <data name="RemoteFiles_PickDrive" xml:space="preserve"><value>选择一个磁盘开始浏览</value></data>
+  <data name="RemoteFiles_PickDriveFirst" xml:space="preserve"><value>请先进入某个磁盘</value></data>
+  <data name="RemoteFiles_DropHere" xml:space="preserve"><value>松开即可复制到此处</value></data>
+  <data name="RemoteFiles_ItemCountFmt" xml:space="preserve"><value>{0} 项</value></data>
+  <data name="RemoteFiles_NewFolderDefault" xml:space="preserve"><value>新建文件夹</value></data>
+  <data name="RemoteFiles_CopyingFmt" xml:space="preserve"><value>正在复制 {0}</value></data>
+  <data name="RemoteFiles_CopiedFmt" xml:space="preserve"><value>已复制 {0} 项</value></data>
+  <data name="RemoteFiles_CopyFailedFmt" xml:space="preserve"><value>已复制 {0} 项，{1} 项失败：{2}</value></data>
+  <data name="RemoteFiles_NoSelection" xml:space="preserve"><value>请先选择要复制的项目</value></data></root>

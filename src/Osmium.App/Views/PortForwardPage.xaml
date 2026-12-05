@@ -1,0 +1,220 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Osmium.App.Views.PortForwardPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:Osmium.App.Views">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="-16,0,-16,0">
+        <StackPanel Spacing="18" HorizontalAlignment="Stretch" Margin="16,0,16,12">
+
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Button x:Name="BackBtn"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="6,4"
+                        CornerRadius="6"
+                        Click="Back_Click">
+                    <FontIcon FontFamily="{StaticResource FluentIconsFont}" Glyph="&#xF15C;" FontSize="16" />
+                </Button>
+
+                <TextBlock x:Name="PageTitleText"
+                           FontSize="22"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+
+                <Border x:Name="SessionPill"
+                        Background="{ThemeResource OsmiumBadgeSuccessBg}"
+                        CornerRadius="11"
+                        Padding="10,3"
+                        VerticalAlignment="Center">
+                    <TextBlock x:Name="SessionPillText"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{ThemeResource OsmiumBadgeSuccessFg}" />
+                </Border>
+
+                <TextBlock x:Name="DeviceHintText"
+                           FontSize="13"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           VerticalAlignment="Center"
+                           IsTextSelectionEnabled="True" />
+            </StackPanel>
+
+            <Border x:Name="OfflineNotice"
+                    Style="{StaticResource OsmiumCardContainerStyle}"
+                    Padding="16,12"
+                    Visibility="Collapsed">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Grid.Column="0"
+                              FontFamily="{StaticResource FluentIconsFont}"
+                              Glyph="&#xF869;"
+                              FontSize="16"
+                              Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                              VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1"
+                               x:Name="OfflineNoticeText"
+                               FontSize="13"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="2"
+                            x:Name="GoConnectBtn"
+                            CornerRadius="6"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="GoConnect_Click" />
+                </Grid>
+            </Border>
+
+            <Border Style="{StaticResource OsmiumCardContainerStyle}" Padding="18,16">
+                <StackPanel Spacing="14">
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="ProxyTitleText" FontSize="15" FontWeight="SemiBold" />
+                        <TextBlock x:Name="ProxySubtitleText"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <ToggleSwitch x:Name="SocksToggle"
+                                          MinWidth="0"
+                                          Toggled="ProxySetting_Toggled"
+                                          VerticalAlignment="Center" />
+                            <TextBlock x:Name="SocksLabelText"
+                                       FontSize="13"
+                                       VerticalAlignment="Center"
+                                       MinWidth="58" />
+                            <NumberBox x:Name="SocksPortBox"
+                                       Width="110"
+                                       Minimum="1"
+                                       Maximum="65535"
+                                       SpinButtonPlacementMode="Compact"
+                                       ValueChanged="ProxyPort_ValueChanged" />
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <ToggleSwitch x:Name="HttpToggle"
+                                          MinWidth="0"
+                                          Toggled="ProxySetting_Toggled"
+                                          VerticalAlignment="Center" />
+                            <TextBlock x:Name="HttpLabelText"
+                                       FontSize="13"
+                                       VerticalAlignment="Center"
+                                       MinWidth="42" />
+                            <NumberBox x:Name="HttpPortBox"
+                                       Width="110"
+                                       Minimum="1"
+                                       Maximum="65535"
+                                       SpinButtonPlacementMode="Compact"
+                                       ValueChanged="ProxyPort_ValueChanged" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <TextBlock x:Name="ProxyHintText"
+                               FontSize="12"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource OsmiumCardContainerStyle}" Padding="18,16">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                            <TextBlock x:Name="RulesTitleText" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock x:Name="RulesSubtitleText"
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Button Grid.Column="1"
+                                x:Name="AddRuleBtn"
+                                Style="{StaticResource AccentButtonStyle}"
+                                CornerRadius="6"
+                                Click="AddRule_Click" />
+                    </Grid>
+
+                    <ListView x:Name="RulesList"
+                              SelectionMode="None"
+                              IsItemClickEnabled="False"
+                              HorizontalContentAlignment="Stretch"
+                              ItemContainerTransitions="{x:Null}">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="4,2" />
+                                <Setter Property="MinHeight" Value="0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="views:PortForwardRuleRow">
+                                <Grid ColumnSpacing="12" Padding="0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="Medium"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{x:Bind Summary}" FontSize="12"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="1"
+                                               Text="{x:Bind StateText}"
+                                               FontSize="12"
+                                               VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                                    <ToggleSwitch Grid.Column="2"
+                                                  IsOn="{x:Bind Enabled, Mode=OneTime}"
+                                                  MinWidth="0"
+                                                  Tag="{x:Bind Rule}"
+                                                  Toggled="RuleToggle_Toggled"
+                                                  VerticalAlignment="Center" />
+
+                                    <Button Grid.Column="3"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Padding="6"
+                                            CornerRadius="6"
+                                            Tag="{x:Bind Rule}"
+                                            Click="RuleDelete_Click"
+                                            VerticalAlignment="Center">
+                                        <FontIcon FontFamily="{StaticResource FluentIconsFont}"
+                                                  Glyph="&#xF34C;"
+                                                  FontSize="14" />
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <TextBlock x:Name="EmptyRulesText"
+                               FontSize="13"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               Margin="0,12"
+                               Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

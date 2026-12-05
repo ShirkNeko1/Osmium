@@ -123,7 +123,7 @@ function Find-FlutterExe {
     if ($onPath) { return $onPath.Source }
 
     $candidates = @(
-        (Join-Path $env:TEMP "flutter-sdk\flutter\bin\flutter.bat"),
+        "E:\other\flutter-sdk\flutter\bin\flutter.bat",
         (Join-Path $env:LOCALAPPDATA "flutter\bin\flutter.bat"),
         (Join-Path $env:USERPROFILE "flutter\bin\flutter.bat"),
         (Join-Path $env:ProgramFiles "flutter\bin\flutter.bat"),

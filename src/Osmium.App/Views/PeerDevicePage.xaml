@@ -383,6 +383,72 @@
                     </StackPanel>
                 </Grid>
             </Border>
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource OsmiumCardContainerStyle}" Padding="18,14">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <FontIcon Grid.Column="0"
+                                  FontFamily="{StaticResource FluentIconsFont}"
+                                  Glyph="&#xE99A;"
+                                  FontSize="18"
+                                  VerticalAlignment="Center" />
+
+                        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                            <TextBlock x:Name="PortForwardCardTitle" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PortForwardCardSubtitle"
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Button Grid.Column="2"
+                                x:Name="PortForwardCardBtn"
+                                CornerRadius="6"
+                                VerticalAlignment="Center"
+                                Click="OpenPortForward_Click" />
+                    </Grid>
+                </Border>
+
+                <Border Grid.Column="1" Style="{StaticResource OsmiumCardContainerStyle}" Padding="18,14">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <FontIcon Grid.Column="0"
+                                  FontFamily="{StaticResource FluentIconsFont}"
+                                  Glyph="&#xF419;"
+                                  FontSize="18"
+                                  VerticalAlignment="Center" />
+
+                        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                            <TextBlock x:Name="RemoteFilesCardTitle" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock x:Name="RemoteFilesCardSubtitle"
+                                       FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Button Grid.Column="2"
+                                x:Name="RemoteFilesCardBtn"
+                                CornerRadius="6"
+                                VerticalAlignment="Center"
+                                Click="OpenRemoteFiles_Click" />
+                    </Grid>
+                </Border>
+            </Grid>
         </StackPanel>
     </ScrollViewer>
 </Page>
