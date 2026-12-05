@@ -2127,7 +2127,8 @@ public sealed partial class P2PCoordinator : IDisposable
                         GetEffectiveRelayConnectTimeoutMs(), () =>
                         {
                             lock (_clientLock)
-                                if (_activeClientSessionId == sessionId) _activeClientDirectRoute = false;
+                                if (_clientSessions.TryGetValue(sessionId, out var recoveryState))
+                                    recoveryState.DirectRoute = false;
                         });
                 }
 

@@ -41,16 +41,6 @@ public sealed partial class RemoteSessionWindow
         }
     }
 
-    private void OutputVolumeSliderItem_Click(object sender, RoutedEventArgs e)
-    {
-        OutputVolumeFlyout.ShowAt(OutputVolumeSliderItem);
-    }
-
-    private void OutputVolumeFlyout_Opening(object sender, object e)
-    {
-        UpdateOutputVolumeMenuState();
-    }
-
     private void OutputVolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (_isUpdatingUi) return;
@@ -64,7 +54,7 @@ public sealed partial class RemoteSessionWindow
         settings.SaveSettings();
 
         ApplyOutputVolume();
-        OutputVolumeValueText.Text = $"{percent}%";
+        OutputVolumeSliderItem.ValueLabel = $"{percent}%";
         MuteOutputMenuItem.IsChecked = _outputMuted;
     }
 
@@ -102,8 +92,10 @@ public sealed partial class RemoteSessionWindow
         try
         {
             MuteOutputMenuItem.IsChecked = _outputMuted;
-            OutputVolumeSlider.Value = _outputVolumePercent;
-            OutputVolumeValueText.Text = $"{_outputVolumePercent}%";
+            // The slider sits inline in the audio menu, and its item template is only
+            // realized when the sub menu opens, so the current value is pushed each time.
+            OutputVolumeSliderItem.Volume = _outputVolumePercent;
+            OutputVolumeSliderItem.ValueLabel = $"{_outputVolumePercent}%";
         }
         finally
         {
@@ -113,7 +105,7 @@ public sealed partial class RemoteSessionWindow
 
     private void ApplyOutputVolumeLocalization()
     {
-        MenuSubOutputVolume.Text = LocalizationService.GetString("Session_OutputVolume");
+        OutputVolumeSliderItem.Text = LocalizationService.GetString("Session_OutputVolume");
         MuteOutputMenuItem.Text = LocalizationService.GetString("Session_MuteOutput");
         UpdateOutputVolumeMenuState();
     }
