@@ -153,12 +153,14 @@ class TouchLayoutConfig {
 
 /// Id of the preset that ships with the app.
 const String defaultTouchLayoutId = 'default';
+const String vrchatTouchLayoutId = 'vrchat';
 
 /// The starter layout: a stick plus a few common keys.
 List<TouchLayoutPreset> defaultTouchLayoutPresets() => [
       TouchLayoutPreset(
         id: defaultTouchLayoutId,
         name: OsmiumStrings.defaultPreset,
+        builtIn: true,
         buttons: [
           TouchButtonSpec(
             id: 'default-stick',
@@ -189,4 +191,94 @@ List<TouchLayoutPreset> defaultTouchLayoutPresets() => [
           ),
         ],
       ),
+      _vrchatPreset(),
     ];
+
+TouchLayoutPreset _vrchatPreset() {
+  TouchButtonSpec key(
+    String id,
+    String label,
+    String keyLabel,
+    double x,
+    double y, [
+    double size = 0.11,
+  ]) =>
+      TouchButtonSpec(
+        id: 'vr-$id',
+        label: label,
+        action: TouchButtonAction.key,
+        keyLabel: keyLabel,
+        x: x,
+        y: y,
+        size: size,
+      );
+  TouchButtonSpec combo(
+    String id,
+    String label,
+    List<String> combo,
+    double x,
+    double y, [
+    double size = 0.11,
+  ]) =>
+      TouchButtonSpec(
+        id: 'vr-$id',
+        label: label,
+        action: TouchButtonAction.combo,
+        comboLabels: combo,
+        x: x,
+        y: y,
+        size: size,
+      );
+
+  return TouchLayoutPreset(
+    id: vrchatTouchLayoutId,
+    name: OsmiumStrings.vrchatPreset,
+    builtIn: true,
+    buttons: [
+      // Movement: WASD stick, push with Shift for sprint.
+      TouchButtonSpec(
+        id: 'vr-move',
+        label: OsmiumStrings.joystick,
+        action: TouchButtonAction.joystick,
+        stickLabels: touchStickPalette,
+        sprintShift: true,
+        x: 0.15,
+        y: 0.72,
+        size: 0.30,
+      ),
+      // Scroll wheel stick: 3rd person camera distance.
+      TouchButtonSpec(
+        id: 'vr-wheel',
+        label: OsmiumStrings.wheelKey,
+        action: TouchButtonAction.joystick,
+        stickLabels: touchStickPalette,
+        stickAsWheel: true,
+        x: 0.15,
+        y: 0.38,
+        size: 0.18,
+      ),
+      // Right side: locomotion and common actions.
+      key('jump', '跳', 'Space', 0.78, 0.86, 0.14),
+      key('crouch', '蹲', 'C', 0.62, 0.86),
+      combo('prone', '趴', ['Ctrl', 'N'], 0.62, 0.74),
+      key('menu', '菜单', 'Z', 0.78, 0.70),
+      key('radial', '圆盘', 'R', 0.90, 0.70),
+      key('mic', '麦', 'V', 0.90, 0.86),
+      key('screenshot', '截图', 'F12', 0.62, 0.62),
+      combo('hdscreenshot', '高清截图', ['Ctrl', 'F12'], 0.78, 0.58, 0.12),
+      key('afk', 'AFK', 'End', 0.90, 0.58),
+      key('chatbubble', '气泡', 'Y', 0.90, 0.46),
+      // Camera controls.
+      key('freerotate', '自由旋转', 'Tab', 0.48, 0.86, 0.12),
+      key('thirdperson', '第三人称', 'F5', 0.48, 0.74, 0.12),
+      combo('hud', 'HUD', ['Ctrl', 'H'], 0.48, 0.62, 0.12),
+      // Gestures: Shift + F1..F4.
+      combo('gesture1', '表情1', ['Shift', 'F1'], 0.32, 0.30, 0.10),
+      combo('gesture2', '表情2', ['Shift', 'F2'], 0.44, 0.30, 0.10),
+      combo('gesture3', '表情3', ['Shift', 'F3'], 0.32, 0.20, 0.10),
+      combo('gesture4', '表情4', ['Shift', 'F4'], 0.44, 0.20, 0.10),
+      // Leave with Shift+Esc.
+      combo('leave', '离开', ['Shift', 'Esc'], 0.90, 0.34, 0.12),
+    ],
+  );
+}

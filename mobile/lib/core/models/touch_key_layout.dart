@@ -150,21 +150,27 @@ class TouchLayoutPreset {
     required this.id,
     required this.name,
     this.buttons = const <TouchButtonSpec>[],
+    this.builtIn = false,
   });
 
   final String id;
   final String name;
   final List<TouchButtonSpec> buttons;
 
+  /// Built-in presets cannot be deleted; copy them to make an editable one.
+  final bool builtIn;
+
   TouchLayoutPreset copyWith({
     String? id,
     String? name,
     List<TouchButtonSpec>? buttons,
+    bool? builtIn,
   }) {
     return TouchLayoutPreset(
       id: id ?? this.id,
       name: name ?? this.name,
       buttons: buttons ?? this.buttons,
+      builtIn: builtIn ?? this.builtIn,
     );
   }
 
@@ -172,6 +178,7 @@ class TouchLayoutPreset {
     'id': id,
     'name': name,
     'buttons': buttons.map((b) => b.toJson()).toList(),
+    'builtIn': builtIn,
   };
 
   factory TouchLayoutPreset.fromJson(Map<String, dynamic> json) {
@@ -190,6 +197,7 @@ class TouchLayoutPreset {
       id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? '').toString(),
       buttons: buttons,
+      builtIn: json['builtIn'] == true,
     );
   }
 }

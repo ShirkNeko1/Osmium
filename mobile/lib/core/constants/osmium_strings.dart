@@ -23,6 +23,9 @@ class OsmiumStrings {
   static const String size = '大小';
   static const String opacity = '透明度';
   static const String defaultPreset = '默认';
+  static const String vrchatPreset = 'VRChat';
+  static const String copyPreset = '复制当前方案';
+  static const String builtInPresetNotice = '内置预设不可删除，可复制一份修改';
   static const String presetNumberPrefix = '方案 ';
 
   // Config export / import.
