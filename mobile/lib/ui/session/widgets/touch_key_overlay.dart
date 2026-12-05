@@ -659,11 +659,21 @@ class _AimPad extends StatelessWidget {
     final ny = ((local.dy - rect.top) / math.max(1.0, rect.height))
         .clamp(0.0, 1.0)
         .toDouble();
-    const id = 9; // separate from the touch layer's id 0
+    // Rotate the client contact id so a quick second tap cannot collide with
+    // the previous tap's scheduled lift. The host allocates its own pointer
+    // id and tracks contacts by this client id.
+    final id = DateTime.now().microsecondsSinceEpoch % 8;
     controller.sendTouch([
       TouchContact(id: id, phase: TouchPhase.down, x: nx, y: ny),
     ]);
-    Future<void>.delayed(const Duration(milliseconds: 40), () {
+    // Keep the contact alive for a couple of frames (the host refreshes every
+    // 50ms) so the click is not coalesced away, then lift at the same spot.
+    Future<void>.delayed(const Duration(milliseconds: 90), () {
+      controller.sendTouch([
+        TouchContact(id: id, phase: TouchPhase.move, x: nx, y: ny),
+      ]);
+    });
+    Future<void>.delayed(const Duration(milliseconds: 140), () {
       controller.sendTouch([
         TouchContact(id: id, phase: TouchPhase.up, x: nx, y: ny),
       ]);
@@ -678,7 +688,9 @@ class _AimPad extends StatelessWidget {
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onPanUpdate: (details) => _turn(details.delta),
-          onTapUp: (details) => _tapAt(details.localPosition, area),
+          // onTapUp is skipped when a small drag turns into a pan; onTapDown
+          // always fires, so the tap position is never lost to jitter.
+          onTapDown: (details) => _tapAt(details.localPosition, area),
         );
       },
     );
