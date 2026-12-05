@@ -641,13 +641,16 @@ class _StickPadState extends State<_StickPad> {
 
 
 /// In game mode this pad owns the whole picture area: a drag turns the host
-/// cursor with relative mouse deltas (mouse-look); a tap sends either a plain
-/// mouse click at the current cursor or a native touch at the tapped spot,
-/// depending on [tapAsTouch]. It never sends an absolute mouse move — that
-/// was what made the view snap toward wherever the finger landed.
+/// cursor with relative mouse deltas (mouse-look), a tap clicks — either at
+/// the current cursor (mouse mode) or at the tapped spot (touch mode).
+///
+/// It uses raw pointer events so a tap is only sent on pointer-up when the
+/// finger never moved past the slop. A plain GestureDetector would fire
+/// onTapDown at the START of a look swipe, landing a stray click at the swipe
+/// origin and shifting the view before the drag even began.
 ///
 /// Virtual buttons are stacked above this pad, so they keep their own taps.
-class _AimPad extends StatelessWidget {
+class _AimPad extends StatefulWidget {
   const _AimPad({
     required this.controller,
     required this.lookSpeed,
@@ -664,30 +667,43 @@ class _AimPad extends StatelessWidget {
   final DisplayMode displayMode;
   final double devicePixelRatio;
 
+  @override
+  State<_AimPad> createState() => _AimPadState();
+}
+
+class _AimPadState extends State<_AimPad> {
+  static const double _tapSlop = 8.0;
+
+  int? _pointer;
+  Offset? _downPos;
+  Offset? _lastPos;
+  bool _moved = false;
+  Size _area = Size.zero;
+
   void _turn(Offset delta) {
     final dist = delta.distance;
     final accel = dist < 3.5
-        ? 0.45 * lookSensitivity
+        ? 0.45 * widget.lookSensitivity
         : dist < 10.0
-            ? 0.9 * lookSensitivity
+            ? 0.9 * widget.lookSensitivity
             : 1.0 + ((dist - 10.0) * 0.04);
-    final gain = lookSpeed * accel;
-    controller.sendRelativeMouse(delta.dx * gain, delta.dy * gain);
+    final gain = widget.lookSpeed * accel;
+    widget.controller.sendRelativeMouse(delta.dx * gain, delta.dy * gain);
   }
 
   Rect _videoRect(Size area) {
-    final stats = controller.stats;
-    final host = controller.hostStatus;
+    final stats = widget.controller.stats;
+    final host = widget.controller.hostStatus;
     final vw = (stats.videoWidth > 0 ? stats.videoWidth : host.streamWidth)
         .toDouble();
     final vh = (stats.videoHeight > 0 ? stats.videoHeight : host.streamHeight)
         .toDouble();
     if (vw <= 0 || vh <= 0) return Offset.zero & area;
-    switch (displayMode) {
+    switch (widget.displayMode) {
       case DisplayMode.stretch:
         return Offset.zero & area;
       case DisplayMode.original:
-        final dpr = devicePixelRatio > 0 ? devicePixelRatio : 1.0;
+        final dpr = widget.devicePixelRatio > 0 ? widget.devicePixelRatio : 1.0;
         return Rect.fromCenter(
           center: Offset(area.width / 2, area.height / 2),
           width: vw / dpr,
@@ -722,9 +738,9 @@ class _AimPad extends StatelessWidget {
         .clamp(0.0, 1.0)
         .toDouble();
 
-    if (!tapAsTouch) {
+    if (!widget.tapAsTouch) {
       // Mouse mode: click at the current cursor, no absolute move, no drift.
-      controller.sendMouseClick(1);
+      widget.controller.sendMouseClick(1);
       return;
     }
 
@@ -732,21 +748,55 @@ class _AimPad extends StatelessWidget {
     // is unreliable in games: the host disables it for locked sessions and
     // raw-input games ignore synthetic touch entirely. An absolute mouse move
     // + click is what reliably lands on the tapped spot in a game.
-    controller.sendAbsoluteMouse(nx, ny);
-    controller.sendMouseClick(1);
+    widget.controller.sendAbsoluteMouse(nx, ny);
+    widget.controller.sendMouseClick(1);
+  }
+
+  void _onDown(PointerDownEvent e) {
+    if (_pointer != null) return; // ignore extra fingers
+    _pointer = e.pointer;
+    _downPos = e.localPosition;
+    _lastPos = e.localPosition;
+    _moved = false;
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (e.pointer != _pointer || _downPos == null || _lastPos == null) return;
+    if (!_moved && (e.localPosition - _downPos!).distance > _tapSlop) {
+      _moved = true;
+    }
+    if (_moved) {
+      _turn(e.localPosition - _lastPos!);
+    }
+    _lastPos = e.localPosition;
+  }
+
+  void _onUp(PointerUpEvent e) {
+    if (e.pointer != _pointer) return;
+    if (!_moved && _downPos != null) {
+      _tapAt(_downPos!, _area);
+    }
+    _reset();
+  }
+
+  void _reset() {
+    _pointer = null;
+    _downPos = null;
+    _lastPos = null;
+    _moved = false;
   }
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final area = Size(constraints.maxWidth, constraints.maxHeight);
-        return GestureDetector(
+        _area = Size(constraints.maxWidth, constraints.maxHeight);
+        return Listener(
           behavior: HitTestBehavior.opaque,
-          onPanUpdate: (details) => _turn(details.delta),
-          // onTapUp is skipped when a small drag turns into a pan; onTapDown
-          // always fires, so the tap position is never lost to jitter.
-          onTapDown: (details) => _tapAt(details.localPosition, area),
+          onPointerDown: _onDown,
+          onPointerMove: _onMove,
+          onPointerUp: _onUp,
+          onPointerCancel: (_) => _reset(),
         );
       },
     );
