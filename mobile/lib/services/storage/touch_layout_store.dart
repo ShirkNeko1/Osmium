@@ -26,8 +26,20 @@ class TouchLayoutStore {
     if (raw == null || raw.isEmpty) return _defaults();
     try {
       final config = TouchLayoutConfig.decode(raw);
+      // Ensure built-in presets are always present, even in configs saved
+      // before they were added (e.g. an existing install upgrading).
+      final presets = List<TouchLayoutPreset>.of(config.presets);
+      for (final builtIn in defaultTouchLayoutPresets()) {
+        final idx = presets.indexWhere((p) => p.id == builtIn.id);
+        if (idx < 0) {
+          presets.add(builtIn);
+        } else {
+          // Keep the shipped definition authoritative for built-ins.
+          presets[idx] = builtIn;
+        }
+      }
       return (
-        presets: config.presets,
+        presets: presets,
         activeId: config.activeId,
         enabled: config.enabled,
         gameMode: config.gameMode,
