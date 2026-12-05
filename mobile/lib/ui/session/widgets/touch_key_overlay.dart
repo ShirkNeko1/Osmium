@@ -446,7 +446,10 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       face = Stack(
         clipBehavior: Clip.none,
         children: [
-          face,
+          // The face must get tight constraints from the Stack, otherwise
+          // the stick's circle (which has no intrinsic size) collapses to a
+          // dot. Positioned.fill makes it fill the fixed diameter box.
+          Positioned.fill(child: face),
           Positioned(
             right: -6,
             bottom: -6,
