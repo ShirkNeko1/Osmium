@@ -365,6 +365,13 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
               onOpenTouchEditor: _openTouchEditor,
               onEditTouchButton: _openButtonEditor,
               onApplyTouchEditing: _applyTouchEditing,
+              touchTapMode: _session.settings.touchTapMode,
+              onTapModeChanged: (value) {
+                if (!mounted) return;
+                _updateSettings(
+                  _session.settings.copyWith(touchTapMode: value),
+                );
+              },
               touchEditorOpen: _touchEditorOpen,
               onCloseTouchEditor: () {
                 if (!mounted) return;

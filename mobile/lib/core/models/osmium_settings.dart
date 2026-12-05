@@ -68,6 +68,7 @@ class OsmiumSettings {
     this.cursorSensitivity = 1.15,
     this.gameLookSpeed = 2.2,
     this.gameLookSensitivity = 1.0,
+    this.touchTapMode = false,
     this.capturedMouseSensitivity = 1.0,
     this.cursorScale = 1.0,
     this.precisionMagnifierEnabled = true,
@@ -104,6 +105,9 @@ class OsmiumSettings {
   /// Right-finger look pad: overall slide speed and fine sensitivity.
   final double gameLookSpeed;
   final double gameLookSensitivity;
+
+  /// Game picture tap mode: false = click at cursor, true = click at tapped spot.
+  final bool touchTapMode;
 
   final double capturedMouseSensitivity;
   final double cursorScale;
@@ -206,6 +210,7 @@ class OsmiumSettings {
     double? cursorSensitivity,
     double? gameLookSpeed,
     double? gameLookSensitivity,
+    bool? touchTapMode,
     double? capturedMouseSensitivity,
     double? cursorScale,
     bool? precisionMagnifierEnabled,
@@ -240,6 +245,7 @@ class OsmiumSettings {
       cursorSensitivity: cursorSensitivity ?? this.cursorSensitivity,
       gameLookSpeed: gameLookSpeed ?? this.gameLookSpeed,
       gameLookSensitivity: gameLookSensitivity ?? this.gameLookSensitivity,
+      touchTapMode: touchTapMode ?? this.touchTapMode,
       capturedMouseSensitivity:
           capturedMouseSensitivity ?? this.capturedMouseSensitivity,
       cursorScale: cursorScale ?? this.cursorScale,
@@ -280,6 +286,7 @@ class OsmiumSettings {
     'cursorSensitivity': cursorSensitivity,
     'gameLookSpeed': gameLookSpeed,
     'gameLookSensitivity': gameLookSensitivity,
+    'touchTapMode': touchTapMode,
     'capturedMouseSensitivity': capturedMouseSensitivity,
     'cursorScale': cursorScale,
     'precisionMagnifierEnabled': precisionMagnifierEnabled,
@@ -330,6 +337,7 @@ class OsmiumSettings {
       gameLookSensitivity:
           ((json['gameLookSensitivity'] as num?)?.toDouble() ?? 1.0)
               .clamp(0.4, 2.5),
+      touchTapMode: json['touchTapMode'] == true,
       capturedMouseSensitivity:
           ((json['capturedMouseSensitivity'] as num?)?.toDouble() ?? 1.0)
               .clamp(0.4, 2.5),

@@ -33,6 +33,8 @@ class TouchKeyOverlay extends StatefulWidget {
     this.onApply,
     this.editorOpen = false,
     this.onCloseEditor,
+    this.tapAsTouch = false,
+    this.onTapModeChanged,
   });
 
   final RemoteSessionController controller;
@@ -50,6 +52,10 @@ class TouchKeyOverlay extends StatefulWidget {
   /// When the layout editor is open, tapping empty picture closes it.
   final bool editorOpen;
   final VoidCallback? onCloseEditor;
+
+  /// Persisted tap mode: false = mouse click at cursor, true = tapped spot.
+  final bool tapAsTouch;
+  final ValueChanged<bool>? onTapModeChanged;
 
   /// In game mode the free side of the screen steers with a drag (relative
   /// mouse movement) and clicks on tap.
@@ -80,9 +86,6 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
   Offset _wheelOffset = Offset.zero;
   double _wheelRadius = 1.0;
   Timer? _wheelTimer;
-
-  /// Whether a tap on the picture sends a touch instead of a mouse click.
-  bool _tapAsTouch = false;
 
   /// Button being dragged. Kept locally so a pan only rebuilds this overlay;
   /// persisting on every frame was writing SharedPreferences at 60 fps and
@@ -328,7 +331,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
                   controller: widget.controller,
                   lookSpeed: widget.lookSpeed,
                   lookSensitivity: widget.lookSensitivity,
-                  tapAsTouch: _tapAsTouch,
+                  tapAsTouch: widget.tapAsTouch,
                   displayMode: widget.displayMode,
                   devicePixelRatio: widget.devicePixelRatio,
                 ),
@@ -339,11 +342,12 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
                 top: 12,
                 left: 12,
                 child: _ModeChip(
-                  label: _tapAsTouch
+                  label: widget.tapAsTouch
                       ? OsmiumStrings.tapAsTouch
                       : OsmiumStrings.tapAsMouse,
-                  icon: _tapAsTouch ? Icons.touch_app : Icons.mouse,
-                  onTap: () => setState(() => _tapAsTouch = !_tapAsTouch),
+                  icon: widget.tapAsTouch ? Icons.touch_app : Icons.mouse,
+                  onTap: () =>
+                      widget.onTapModeChanged?.call(!widget.tapAsTouch),
                 ),
               ),
             // While the editor is open, this sits above the look pad but
