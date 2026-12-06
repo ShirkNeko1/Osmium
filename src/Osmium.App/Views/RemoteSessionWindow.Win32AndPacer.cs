@@ -620,8 +620,14 @@ public sealed partial class RemoteSessionWindow : Window
         }
     }
 
-    private static IntPtr WindowFromPoint(NativePoint pt) =>
-        (IntPtr)PInvoke.WindowFromPoint(new global::System.Drawing.Point(pt.X, pt.Y));
+    private static IntPtr WindowFromPoint(NativePoint pt) => WindowFromPointNative(pt);
+
+    /// <summary>
+    /// CsWin32 maps POINT to System.Drawing.Point, which source-generated marshalling rejects when
+    /// passed by value (SYSLIB1051), so this entry point is declared directly with a blittable POINT.
+    /// </summary>
+    [LibraryImport("USER32.dll", EntryPoint = "WindowFromPoint")]
+    private static partial IntPtr WindowFromPointNative(NativePoint pt);
 
     private static IntPtr GetAncestor(IntPtr hwnd, uint gaFlags) =>
         (IntPtr)PInvoke.GetAncestor((HWND)hwnd, (GET_ANCESTOR_FLAGS)gaFlags);

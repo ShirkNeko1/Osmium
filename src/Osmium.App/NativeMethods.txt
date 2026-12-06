@@ -87,6 +87,5 @@ ShowWindow
 TrackPopupMenuEx
 UnhookWindowsHookEx
 UnregisterClassW
-WindowFromPoint
 timeBeginPeriod
 timeEndPeriod

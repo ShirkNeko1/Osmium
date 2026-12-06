@@ -20,7 +20,10 @@
 #define AppId         "{{D84B93F2-6C1E-4A95-8B27-5E3C1094F6A2}"
 #define MinimumWindowsBuild 17763
 #ifndef SrcDir
-  #define SrcDir      "..\src\Osmium.App\bin\" + TargetPlatform + "\Release\net10.0-windows10.0.26100.0\" + TargetRid
+  #ifndef AppTfm
+    #define AppTfm     "net11.0-windows10.0.26100.0"
+  #endif
+  #define SrcDir      "..\src\Osmium.App\bin\" + TargetPlatform + "\Release\" + AppTfm + "\" + TargetRid
 #endif
 #define IconFile      "..\assets\osmium.ico"
 #define FontName      "Microsoft YaHei UI"

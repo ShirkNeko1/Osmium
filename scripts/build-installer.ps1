@@ -123,7 +123,12 @@ else {
 }
 
 $nativeBinDir = Join-Path $repoRoot "native\bin\$targetPlatform\$Configuration"
-$appOutDir = Join-Path $repoRoot "src\Osmium.App\bin\$targetPlatform\$Configuration\net10.0-windows10.0.26100.0\$targetRid"
+$appProj = Join-Path $repoRoot "src\Osmium.App\Osmium.App.csproj"
+# Derive the target framework from the project file so it never drifts from the TFM used at build time.
+$appTfm = ([xml](Get-Content -LiteralPath $appProj)).Project.PropertyGroup.TargetFramework |
+    Where-Object { $_ } | Select-Object -First 1
+if (-not $appTfm) { $appTfm = "net11.0-windows10.0.26100.0" }
+$appOutDir = Join-Path $repoRoot "src\Osmium.App\bin\$targetPlatform\$Configuration\$appTfm\$targetRid"
 $installerDir = Join-Path $repoRoot "Osmium.Installer\installer"
 
 function Write-Step {
@@ -355,7 +360,6 @@ Write-Ok "$($requiredNative.Count) files present in $nativeBinDir"
 Write-Step "Building Osmium.App ($targetPlatform/$Configuration)"
 $env:DOTNET_NOLOGO = "1"
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
-$appProj = Join-Path $repoRoot "src\Osmium.App\Osmium.App.csproj"
 $appArgs = @(
     "build", $appProj, "-c", $Configuration,
     "/p:Platform=$targetPlatform", "/p:RuntimeIdentifier=$targetRid", "-v:m"
@@ -371,7 +375,7 @@ Write-Ok "Osmium.exe produced"
 $version = Get-AppVersion
 $shortSha = Get-ShortCommit
 Write-Step "Compiling installer (v$version, $installerArch)"
-$isccArgs = @("/DTargetArch=$installerArch", (Join-Path $repoRoot "Osmium.Installer\setup.iss"))
+$isccArgs = @("/DTargetArch=$installerArch", "/DAppTfm=$appTfm", (Join-Path $repoRoot "Osmium.Installer\setup.iss"))
 $code = Invoke-Exe -Exe $iscc -Arguments $isccArgs -WorkingDirectory $repoRoot -CleanEnvironment:$needsCleanEnv
 if ($code -ne 0) { Fail "Inno Setup compile failed (exit $code)." }
 
