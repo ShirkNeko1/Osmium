@@ -1658,6 +1658,13 @@ extern "C"
         }
     }
 
+    void OsmiumMobile_SetAudioVolume(void* session, float volume)
+    {
+        if (!session) return;
+        auto* ctx = static_cast<MobileSessionContext*>(session);
+        ctx->audio.SetVolume(volume);
+    }
+
     void OsmiumMobile_SetVirtualAudio(void* session, int32_t virtualSpeaker, int32_t virtualMic)
     {
         if (!session) return;

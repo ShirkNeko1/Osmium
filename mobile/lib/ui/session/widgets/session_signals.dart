@@ -130,6 +130,7 @@ class SessionSignals {
 
     final misc = (
       _controller.audioMuted,
+      _controller.audioVolume,
       _controller.virtualSpeaker,
       _controller.micEnabled,
       _controller.pointerCaptureActive,
@@ -147,7 +148,8 @@ class SessionSignals {
     }
   }
 
-  (bool, bool, bool, bool, int, bool, int, int, bool, bool, bool)? _lastMisc;
+  (bool, double, bool, bool, bool, int, bool, int, int, bool, bool, bool)?
+  _lastMisc;
 
   bool _disposed = false;
 

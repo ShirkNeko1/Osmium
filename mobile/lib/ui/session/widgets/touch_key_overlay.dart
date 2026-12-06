@@ -30,7 +30,6 @@ class TouchKeyOverlay extends StatefulWidget {
     this.displayMode = DisplayMode.fit,
     this.devicePixelRatio = 1.0,
     this.onEditButton,
-    this.onApply,
     this.editorOpen = false,
     this.onCloseEditor,
     this.tapAsTouch = false,
@@ -45,9 +44,6 @@ class TouchKeyOverlay extends StatefulWidget {
 
   /// Long press in edit mode opens the single-button editor.
   final ValueChanged<TouchButtonSpec>? onEditButton;
-
-  /// Floating Apply button in edit mode: commits staged edits and exits.
-  final VoidCallback? onApply;
 
   /// When the layout editor is open, tapping empty picture closes it.
   final bool editorOpen;
@@ -309,9 +305,26 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enabled) return const SizedBox.shrink();
+    // Editing draws the buttons even when they are switched off: you cannot
+    // place, resize or rebind something you are not looking at.
+    final drawn = widget.enabled || widget.editing || widget.editorOpen;
+    if (!drawn) {
+      // With the buttons hidden the empty-picture tap still has one job: hide
+      // an open layout editor, exactly like it does when they are drawn.
+      return widget.editorOpen
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onCloseEditor,
+            )
+          : const SizedBox.shrink();
+    }
     if (widget.buttons.isEmpty && !widget.gameMode) {
-      return const SizedBox.shrink();
+      return widget.editorOpen
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onCloseEditor,
+            )
+          : const SizedBox.shrink();
     }
 
     return LayoutBuilder(
@@ -325,7 +338,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
           children: [
             // The look/click pad sits below the virtual buttons so a stick on
             // the left and aiming on the right can be used at the same time.
-            if (widget.gameMode && !widget.editing)
+            if (widget.enabled && widget.gameMode && !widget.editing)
               Positioned.fill(
                 child: _AimPad(
                   controller: widget.controller,
@@ -337,7 +350,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
                 ),
               ),
             // Tap mode toggle: click vs native touch on the picture.
-            if (widget.gameMode && !widget.editing)
+            if (widget.enabled && widget.gameMode && !widget.editing)
               Positioned(
                 top: 12,
                 left: 12,
@@ -362,25 +375,6 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
               ),
             for (final button in widget.buttons)
               _buildButton(context, _displayButton(button), area, base),
-            // Explicit commit: edits stay staged until this button is tapped.
-            if (widget.editing && widget.onApply != null)
-              Positioned(
-                top: 12,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: FilledButton.icon(
-                    icon: const Icon(Icons.check, size: 18),
-                    label: Text(OsmiumStrings.apply),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: OsmiumColors.accentOnGlass,
-                      foregroundColor: Colors.black,
-                      minimumSize: const Size(0, 40),
-                    ),
-                    onPressed: widget.onApply,
-                  ),
-                ),
-              ),
           ],
         );
       },
@@ -408,6 +402,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       face = _StickPad(
         button: button,
         diameter: diameter,
+        opacity: button.opacity,
         editing: widget.editing,
         onDirection: (delta, radius) =>
             _onStickDirection(button, delta, radius),
@@ -547,6 +542,7 @@ class _StickPad extends StatefulWidget {
   const _StickPad({
     required this.button,
     required this.diameter,
+    required this.opacity,
     required this.editing,
     required this.onDirection,
     required this.onRelease,
@@ -559,6 +555,10 @@ class _StickPad extends StatefulWidget {
 
   final TouchButtonSpec button;
   final double diameter;
+
+  /// Same 0..1 level the labelled buttons use; kept at 0.2 minimum so the pad
+  /// never becomes invisible (it would still swallow touches).
+  final double opacity;
   final bool editing;
   final void Function(Offset delta, double radius) onDirection;
   final VoidCallback onRelease;
@@ -598,72 +598,75 @@ class _StickPadState extends State<_StickPad> {
     final radius = widget.diameter / 2;
     final knobSize = widget.diameter * 0.38;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
-      onLongPress: widget.onLongPress,
-      onPanStart: widget.editing
-          ? (_) => widget.onBeginMove?.call()
-          : (details) => _update(details.localPosition),
-      onPanUpdate: widget.editing
-          ? (details) => widget.onMove(details.delta)
-          : (details) => _update(details.localPosition),
-      onPanEnd: widget.editing
-          ? (_) => widget.onEndMove?.call()
-          : (_) => _reset(),
-      onPanCancel:
-          widget.editing ? () => widget.onEndMove?.call() : _reset,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 90),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: OsmiumColors.sessionGlassFill,
-          border: Border.all(
-            color: widget.editing || active
-                ? accent.withValues(alpha: 0.9)
-                : Colors.white.withValues(alpha: 0.28),
-            width: widget.editing || active ? 2 : 1.2,
-          ),
-        ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            // Rest position of the stick.
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.3),
-              ),
+    return Opacity(
+      opacity: widget.opacity.clamp(0.2, 1.0).toDouble(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onPanStart: widget.editing
+            ? (_) => widget.onBeginMove?.call()
+            : (details) => _update(details.localPosition),
+        onPanUpdate: widget.editing
+            ? (details) => widget.onMove(details.delta)
+            : (details) => _update(details.localPosition),
+        onPanEnd: widget.editing
+            ? (_) => widget.onEndMove?.call()
+            : (_) => _reset(),
+        onPanCancel:
+            widget.editing ? () => widget.onEndMove?.call() : _reset,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 90),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: OsmiumColors.sessionGlassFill,
+            border: Border.all(
+              color: widget.editing || active
+                  ? accent.withValues(alpha: 0.9)
+                  : Colors.white.withValues(alpha: 0.28),
+              width: widget.editing || active ? 2 : 1.2,
             ),
-            Positioned(
-              left: radius + _knob.dx - knobSize / 2,
-              top: radius + _knob.dy - knobSize / 2,
-              child: Container(
-                width: knobSize,
-                height: knobSize,
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              // Rest position of the stick.
+              Container(
+                width: 6,
+                height: 6,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: active
-                      ? accent.withValues(alpha: 0.85)
-                      : Colors.white.withValues(alpha: 0.22),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.55),
-                    width: 1,
-                  ),
-                  boxShadow: active
-                      ? [
-                          BoxShadow(
-                            color: accent.withValues(alpha: 0.45),
-                            blurRadius: 10,
-                          ),
-                        ]
-                      : null,
+                  color: Colors.white.withValues(alpha: 0.3),
                 ),
               ),
-            ),
-          ],
+              Positioned(
+                left: radius + _knob.dx - knobSize / 2,
+                top: radius + _knob.dy - knobSize / 2,
+                child: Container(
+                  width: knobSize,
+                  height: knobSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: active
+                        ? accent.withValues(alpha: 0.85)
+                        : Colors.white.withValues(alpha: 0.22),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      width: 1,
+                    ),
+                    boxShadow: active
+                        ? [
+                            BoxShadow(
+                              color: accent.withValues(alpha: 0.45),
+                              blurRadius: 10,
+                            ),
+                          ]
+                        : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

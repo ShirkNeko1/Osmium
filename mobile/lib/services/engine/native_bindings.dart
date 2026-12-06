@@ -625,6 +625,24 @@ class NativeBindings {
   updateVideoParams;
   late final void Function(Pointer<Void>, int, int) setMouseMode;
   late final void Function(Pointer<Void>, int) setAudioMute;
+
+  /// Local playback gain. Optional: engine builds that do not export it (the
+  /// iOS library is built separately) keep working, the slider just does
+  /// nothing there. Resolved lazily so it can never break [tryLoad].
+  late final void Function(Pointer<Void>, double)? setAudioVolume =
+      _lookupSetAudioVolume();
+
+  void Function(Pointer<Void>, double)? _lookupSetAudioVolume() {
+    try {
+      return _lib.lookupFunction<
+        Void Function(Pointer<Void>, Float),
+        void Function(Pointer<Void>, double)
+      >('OsmiumMobile_SetAudioVolume');
+    } catch (_) {
+      return null;
+    }
+  }
+
   late final void Function(Pointer<Void>, int, int) setVirtualAudio;
   late final void Function(Pointer<Void>, int) setMicCaptureEnabled;
   late final void Function(Pointer<Void>, int) setTextFocusTracking;

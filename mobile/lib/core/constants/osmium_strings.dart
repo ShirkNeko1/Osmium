@@ -28,6 +28,10 @@ class OsmiumStrings {
   static const String builtInPresetNotice = '内置预设不可删除，可复制一份修改';
   static const String presetNumberPrefix = '方案 ';
 
+  // Short labels for the panel's quick-tile row.
+  static const String copyPresetShort = '复制方案';
+  static const String deletePresetShort = '删除方案';
+
   // Config export / import.
   static const String exportConfig = '导出配置';
   static const String importConfig = '导入配置';
@@ -45,11 +49,15 @@ class OsmiumStrings {
   static const String horizontalPosition = '水平位置';
   static const String verticalPosition = '垂直位置';
   static const String deleteButton = '删除按键';
-  static const String placementHint = '关闭面板后拖动新按键定位，完成后点「应用」';
+  static const String placementHint = '关闭面板后拖动按键定位，完成后点侧边的「应用」';
   static const String apply = '应用';
   static const String editPictureButtons = '编辑画面按键';
   static const String close = '关闭';
   static const String dragToReposition = '在画面上拖动按钮调整位置';
+
+  // Session audio.
+  static const String volume = '音量';
+  static const String muted = '静音';
 
   // Right-finger look tuning.
   static const String lookSpeed = '滑动速度';

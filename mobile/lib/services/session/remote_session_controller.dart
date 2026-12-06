@@ -317,6 +317,10 @@ class RemoteSessionController extends ChangeNotifier {
   bool _audioMuted = false;
   bool get audioMuted => _audioMuted;
 
+  /// Playback level of the received audio on this device, 0..1.
+  double _audioVolume = 1.0;
+  double get audioVolume => _audioVolume;
+
   bool _virtualSpeaker = false;
   bool get virtualSpeaker => _virtualSpeaker;
 
@@ -2377,6 +2381,24 @@ class RemoteSessionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Controller-side volume of the host's sound. Moving the slider while
+  /// muted also unmutes, otherwise the change would not be audible.
+  void setAudioVolume(double volume) {
+    final next = volume.clamp(0.0, 1.0).toDouble();
+    final changed = (next - _audioVolume).abs() >= 0.005;
+    if (!changed && !_audioMuted) return;
+    _audioVolume = next;
+    profile.audioVolume = next;
+    engine.setAudioVolume(_sessionHandle, next);
+    if (_audioMuted && next > 0.005) {
+      _audioMuted = false;
+      profile.audioMuted = false;
+      engine.setAudioMute(_sessionHandle, false);
+    }
+    _saveProfile();
+    notifyListeners();
+  }
+
   void toggleVirtualSpeaker() {
     _virtualSpeaker = !_virtualSpeaker;
     profile.virtualSpeaker = _virtualSpeaker;
@@ -2496,6 +2518,12 @@ class RemoteSessionController extends ChangeNotifier {
       sendSystemAction(6);
     }
     if (profile.audioMuted == true && !_audioMuted) toggleMute();
+    final volume = profile.audioVolume;
+    if (volume != null &&
+        (volume.clamp(0.0, 1.0) - _audioVolume).abs() > 0.005) {
+      _audioVolume = volume.clamp(0.0, 1.0).toDouble();
+      engine.setAudioVolume(_sessionHandle, _audioVolume);
+    }
     final speaker = profile.virtualSpeaker;
     if (speaker != null && speaker != _virtualSpeaker) toggleVirtualSpeaker();
     if (profile.micEnabled == true && !_micEnabled) {

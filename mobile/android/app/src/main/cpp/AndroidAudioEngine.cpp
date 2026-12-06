@@ -68,6 +68,25 @@ namespace osmium::mobile
         }
     }
 
+    void AndroidAudioEngine::SetVolume(float volume)
+    {
+        // NaN-safe clamp: anything that is not a real number above zero falls
+        // back to silence rather than poisoning the PCM.
+        if (!(volume > 0.0f)) volume = 0.0f;
+        if (volume > 1.0f) volume = 1.0f;
+        m_Volume.store(volume, std::memory_order_relaxed);
+    }
+
+    void AndroidAudioEngine::ApplyGain(float* pcm, int totalFloats)
+    {
+        const float gain = m_Volume.load(std::memory_order_relaxed);
+        if (gain >= 0.999f) return;
+        for (int i = 0; i < totalFloats; ++i)
+        {
+            pcm[i] *= gain;
+        }
+    }
+
     void AndroidAudioEngine::NotifyVideoFrameRendered(uint64_t hostCaptureTimeUs, uint64_t clientRenderTimeUs)
     {
         if (hostCaptureTimeUs == 0 || clientRenderTimeUs == 0) return;
@@ -960,6 +979,7 @@ namespace osmium::mobile
             m_NeedFadeIn = false;
         }
         ApplySoftLimiter(m_DecodeScratch.data(), decodedFrames * ch);
+        ApplyGain(m_DecodeScratch.data(), decodedFrames * ch);
         WriteFloatFrames(m_DecodeScratch.data(), static_cast<uint32_t>(decodedFrames), ch);
         m_ConsecutivePlc = 0;
     }
@@ -998,6 +1018,7 @@ namespace osmium::mobile
                 }
             }
             ApplySoftLimiter(m_DecodeScratch.data(), decoded * ch);
+            ApplyGain(m_DecodeScratch.data(), decoded * ch);
             WriteFloatFrames(m_DecodeScratch.data(), static_cast<uint32_t>(decoded), ch);
         }
         m_ConsecutivePlc++;

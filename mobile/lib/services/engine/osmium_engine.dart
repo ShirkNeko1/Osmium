@@ -806,6 +806,13 @@ class OsmiumEngine {
     _bindings?.setAudioMute(session, muted ? 1 : 0);
   }
 
+  /// Local playback volume of the received audio, 0..1. No-op when the engine
+  /// build predates the export.
+  void setAudioVolume(Pointer<Void>? session, double volume) {
+    if (session == null || session == nullptr) return;
+    _bindings?.setAudioVolume?.call(session, volume.clamp(0.0, 1.0).toDouble());
+  }
+
   void setVirtualAudio(
     Pointer<Void>? session, {
     required bool virtualSpeaker,

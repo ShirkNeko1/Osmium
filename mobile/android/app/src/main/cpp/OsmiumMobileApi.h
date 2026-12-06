@@ -307,6 +307,12 @@ OSMIUM_MOBILE_API void OsmiumMobile_SetAudioMute(
     void* session,
     int32_t muted);
 
+// Local playback gain of the received audio, 0.0 = silent, 1.0 = unity. This
+// only scales what the controller hears; it is not sent to the host.
+OSMIUM_MOBILE_API void OsmiumMobile_SetAudioVolume(
+    void* session,
+    float volume);
+
 OSMIUM_MOBILE_API void OsmiumMobile_SetVirtualAudio(
     void* session,
     int32_t virtualSpeaker,

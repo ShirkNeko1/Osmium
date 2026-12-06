@@ -14,7 +14,7 @@ import '../../../core/theme/osmium_motion.dart';
 import '../../../core/theme/osmium_theme.dart';
 import '../../../services/session/aux_channel.dart';
 import '../../../services/session/remote_session_controller.dart';
-import 'port_mapping_sheet.dart';
+import 'session_panel_widgets.dart';
 import 'session_signals.dart';
 import 'virtual_keyboard_overlay.dart';
 
@@ -33,6 +33,7 @@ class ControlPanelSheet extends StatefulWidget {
     required this.onClose,
     required this.onDisconnect,
     this.onOpenChat,
+    this.onOpenPortMapping,
     this.chatUnreadCount = 0,
     this.chatSupported = true,
     this.railInset = 0,
@@ -54,6 +55,10 @@ class ControlPanelSheet extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onDisconnect;
   final VoidCallback? onOpenChat;
+
+  /// Switches to the port mapping page, which is another second-level page of
+  /// this panel rather than a modal sheet.
+  final VoidCallback? onOpenPortMapping;
   final int chatUnreadCount;
   final bool chatSupported;
 
@@ -69,6 +74,10 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
 
   /// A restart or shutdown waiting to be confirmed.
   _PendingPower? _confirm;
+
+  /// Set by a long press on the 声音 tile; the level strip then sits under the
+  /// tiles until it is long-pressed again or the panel closes.
+  bool _volumeOpen = false;
 
   @override
   void initState() {
@@ -97,6 +106,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     super.didUpdateWidget(oldWidget);
     if (widget.visible == oldWidget.visible) return;
     _confirm = null;
+    _volumeOpen = false;
     if (widget.visible) {
       // Reopening: drop any leftover drag offset and come back up.
       _dragSpring.stop();
@@ -169,14 +179,10 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     if (mounted) widget.onClose();
   }
 
-  Future<void> _openPortMapping() async {
+  void _openPortMapping() {
+    // The page replaces this panel instead of stacking a modal over it.
     widget.onClose();
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => PortMappingSheet(controller: widget.controller),
-    );
+    widget.onOpenPortMapping?.call();
   }
 
   @override
@@ -283,13 +289,13 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const _SectionTitle('操作', first: true),
+                const SessionSectionTitle('操作', first: true),
                 _buildControlGroup(),
-                const _SectionTitle('显示'),
+                const SessionSectionTitle('显示'),
                 _buildDisplayGroup(),
-                const _SectionTitle('声音与传输'),
+                const SessionSectionTitle('声音与传输'),
                 _buildAudioTransferGroup(),
-                const _SectionTitle('系统'),
+                const SessionSectionTitle('系统'),
                 _buildSystemGroup(),
               ],
             ),
@@ -302,7 +308,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               constraints: isLandscape
                   ? const BoxConstraints.expand()
                   : BoxConstraints(maxHeight: portraitMaxHeight),
-              child: _PanelShell(
+              child: SessionPanelShell(
                 surfaceKey: ControlPanelSheet.surfaceKey,
                 docked: true,
                 isLandscape: isLandscape,
@@ -335,6 +341,10 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                       _buildHeader(),
                       const SizedBox(height: 14),
                       _buildQuickTiles(),
+                      if (_volumeOpen) ...[
+                        const SizedBox(height: 10),
+                        _buildVolumeGroup(),
+                      ],
                       const SizedBox(height: 12),
                       Container(
                         height: 0.75,
@@ -405,13 +415,13 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   Widget _buildQuickTiles() {
     final ctrl = widget.controller;
     final tiles = [
-      _QuickTile(
+      SessionQuickTile(
         icon: Icons.logout_rounded,
         label: '退出远控',
         danger: true,
         onTap: widget.onDisconnect,
       ),
-      _QuickTile(
+      SessionQuickTile(
         icon: Icons.screen_rotation_rounded,
         label: switch (ctrl.orientationMode) {
           1 => '竖屏',
@@ -421,15 +431,17 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
         active: ctrl.orientationMode != 0,
         onTap: ctrl.cycleOrientation,
       ),
-      _QuickTile(
+      SessionQuickTile(
         icon: ctrl.audioMuted
             ? Icons.volume_off_rounded
             : Icons.volume_up_rounded,
         label: '声音',
         active: !ctrl.audioMuted,
         onTap: ctrl.toggleMute,
+        // Long press is the mute button's second job: the volume level.
+        onLongPress: () => setState(() => _volumeOpen = !_volumeOpen),
       ),
-      _QuickTile(
+      SessionQuickTile(
         icon: ctrl.viewOnly
             ? Icons.visibility_rounded
             : Icons.visibility_outlined,
@@ -437,7 +449,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
         active: ctrl.viewOnly,
         onTap: ctrl.viewOnlyLocked ? null : ctrl.toggleViewOnly,
       ),
-      _QuickTile(
+      SessionQuickTile(
         icon: Icons.refresh_rounded,
         label: '刷新画面',
         onTap: () {
@@ -456,16 +468,37 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     );
   }
 
+  /// Revealed by a long press on the 声音 tile: the controller-side level,
+  /// not the host's own mixer.
+  Widget _buildVolumeGroup() {
+    final ctrl = widget.controller;
+    return SessionGroup(
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+      children: [
+        SessionSliderRow(
+          label: OsmiumStrings.volume,
+          valueText: ctrl.audioMuted
+              ? OsmiumStrings.muted
+              : '${(ctrl.audioVolume * 100).round()}%',
+          value: ctrl.audioVolume,
+          min: 0,
+          max: 1,
+          onChanged: ctrl.setAudioVolume,
+        ),
+      ],
+    );
+  }
+
   Widget _buildControlGroup() {
     final s = widget.settings;
     final ctrl = widget.controller;
     final isDirect = s.controlMode == ControlMode.directTouch;
 
-    return _Group(
+    return SessionGroup(
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: _Segmented(
+          child: SessionSegmented(
             height: 38,
             labels: const ['屏幕触控', '鼠标指针'],
             icons: const [Icons.touch_app_rounded, Icons.near_me_rounded],
@@ -479,7 +512,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             ),
           ),
         ),
-        _SliderRow(
+        SessionSliderRow(
           label: OsmiumStrings.lookSpeed,
           valueText: '${s.gameLookSpeed.toStringAsFixed(2)}x',
           value: s.gameLookSpeed,
@@ -488,7 +521,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           onChanged: (v) =>
               widget.onSettingsChanged(s.copyWith(gameLookSpeed: v)),
         ),
-        _SliderRow(
+        SessionSliderRow(
           label: OsmiumStrings.lookSensitivity,
           valueText: '${s.gameLookSensitivity.toStringAsFixed(2)}x',
           value: s.gameLookSensitivity,
@@ -498,7 +531,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               widget.onSettingsChanged(s.copyWith(gameLookSensitivity: v)),
         ),
         if (!isDirect) ...[
-          _SliderRow(
+          SessionSliderRow(
             label: '指针速度',
             valueText: '${s.cursorSensitivity.toStringAsFixed(2)}x',
             value: s.cursorSensitivity,
@@ -507,7 +540,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             onChanged: (v) =>
                 widget.onSettingsChanged(s.copyWith(cursorSensitivity: v)),
           ),
-          _SliderRow(
+          SessionSliderRow(
             label: '指针大小',
             valueText: '${(s.cursorScale * 100).round()}%',
             value: s.cursorScale,
@@ -516,39 +549,39 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             onChanged: (v) =>
                 widget.onSettingsChanged(s.copyWith(cursorScale: v)),
           ),
-          _ToggleRow(
+          SessionToggleRow(
             label: '放大镜',
             value: s.precisionMagnifierEnabled,
             onChanged: (v) => widget.onSettingsChanged(
               s.copyWith(precisionMagnifierEnabled: v),
             ),
           ),
-          _ToggleRow(
+          SessionToggleRow(
             label: '底部鼠标栏',
             value: s.precisionDockEnabled,
             onChanged: (v) =>
                 widget.onSettingsChanged(s.copyWith(precisionDockEnabled: v)),
           ),
         ],
-        _ToggleRow(
+        SessionToggleRow(
           label: '双指缩放',
           value: s.pinchZoomEnabled,
           onChanged: (v) =>
               widget.onSettingsChanged(s.copyWith(pinchZoomEnabled: v)),
         ),
-        _ToggleRow(
+        SessionToggleRow(
           label: '自动唤起输入法',
           value: s.autoShowIme,
           onChanged: (v) =>
               widget.onSettingsChanged(s.copyWith(autoShowIme: v)),
         ),
-        _ToggleRow(
+        SessionToggleRow(
           label: '外接鼠标捕获',
           value: ctrl.pointerCaptureActive,
           onChanged: (_) => ctrl.togglePointerCapture(),
         ),
         if (ctrl.pointerCaptureActive)
-          _SliderRow(
+          SessionSliderRow(
             label: '外接鼠标灵敏度',
             valueText: '${s.capturedMouseSensitivity.toStringAsFixed(2)}x',
             value: s.capturedMouseSensitivity,
@@ -563,7 +596,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           child: Row(
             children: [
               Expanded(
-                child: _GroupButton(
+                child: SessionGroupButton(
                   icon: Icons.keyboard_alt_outlined,
                   label: '输入法',
                   onTap: () {
@@ -574,7 +607,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: _GroupButton(
+                child: SessionGroupButton(
                   icon: Icons.keyboard_rounded,
                   label: 'PC键盘',
                   onTap: () {
@@ -607,12 +640,12 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
       ctrl.applySettings(next, updateVideo: true);
     }
 
-    return _Group(
+    return SessionGroup(
       children: [
         if (displays.length > 1)
           _LabeledRow(
             label: '显示器',
-            child: _Segmented(
+            child: SessionSegmented(
               labels: [for (final d in displays) '${d.index + 1}'],
               selected: displays.indexWhere(
                 (d) => d.index == ctrl.hostStatus.activeDisplayIndex,
@@ -622,7 +655,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           ),
         _LabeledRow(
           label: OsmiumStrings.screenRatio,
-          child: _Segmented(
+          child: SessionSegmented(
             labels: OsmiumStrings.displayModes,
             selected: DisplayMode.values.indexOf(s.displayMode),
             onSelect: (i) => widget.onSettingsChanged(
@@ -632,7 +665,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
         ),
         _LabeledRow(
           label: '串流分辨率',
-          child: _Segmented(
+          child: SessionSegmented(
             mono: true,
             labels: [for (final r in resolutions) r.$3],
             selected: resolutions.indexWhere(
@@ -648,14 +681,14 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
         ),
         _LabeledRow(
           label: '帧率',
-          child: _Segmented(
+          child: SessionSegmented(
             mono: true,
             labels: [for (final f in fps) '$f'],
             selected: fps.indexOf(s.desiredFps),
             onSelect: (i) => applyVideo(s.copyWith(desiredFps: fps[i])),
           ),
         ),
-        _ToggleRow(
+        SessionToggleRow(
           label: '自动码率',
           value: s.autoBitrate,
           onChanged: (v) => applyVideo(
@@ -667,7 +700,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             ),
           ),
         ),
-        _ToggleRow(
+        SessionToggleRow(
           label: '解锁 500M 上限',
           value: s.unlockBitrate,
           onChanged: (v) {
@@ -683,7 +716,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           },
         ),
         if (!s.autoBitrate)
-          _SliderRow(
+          SessionSliderRow(
             label: '码率',
             valueText:
                 '${(s.desiredBitrateKbps.clamp(2000, s.maxBitrateKbps) / 1000).toStringAsFixed(0)} Mbps',
@@ -693,19 +726,19 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             onChanged: (v) =>
                 applyVideo(s.copyWith(desiredBitrateKbps: v.round() * 1000)),
           ),
-        _ToggleRow(
+        SessionToggleRow(
           label: 'HDR',
           value: s.enableHdr,
           onChanged: (v) => applyVideo(s.copyWith(enableHdr: v)),
         ),
-        _ToggleRow(
+        SessionToggleRow(
           label: 'YUV 4:4:4',
           value: s.enableYuv444,
           onChanged: (v) => applyVideo(s.copyWith(enableYuv444: v)),
         ),
         _LabeledRow(
           label: 'OSD',
-          child: _Segmented(
+          child: SessionSegmented(
             labels: const ['关', '简', '标', '详'],
             selected: OsdLevel.values.indexOf(s.osdLevel),
             onSelect: (i) => widget.onSettingsChanged(
@@ -720,14 +753,14 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   Widget _buildAudioTransferGroup() {
     final ctrl = widget.controller;
 
-    return _Group(
+    return SessionGroup(
       children: [
-        _ToggleRow(
+        SessionToggleRow(
           label: '麦克风',
           value: ctrl.micEnabled,
           onChanged: (_) => ctrl.toggleMicPassthrough(),
         ),
-        _ToggleRow(
+        SessionToggleRow(
           label: '虚拟声卡',
           value: ctrl.virtualSpeaker,
           onChanged: (_) => ctrl.toggleVirtualSpeaker(),
@@ -737,7 +770,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           child: Row(
             children: [
               Expanded(
-                child: _GroupButton(
+                child: SessionGroupButton(
                   icon: Icons.content_paste_go_rounded,
                   label: '发送剪贴板',
                   onTap: () {
@@ -748,7 +781,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: _GroupButton(
+                child: SessionGroupButton(
                   icon: Icons.upload_file_rounded,
                   label: '发送文件',
                   onTap: _pickAndSendFile,
@@ -759,7 +792,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
         ),
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: _GroupButton(
+          child: SessionGroupButton(
             icon: Icons.alt_route_rounded,
             label: '端口映射',
             onTap: _openPortMapping,
@@ -806,7 +839,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
       VoidCallback onTap, {
       bool danger = false,
     }) => Expanded(
-      child: _QuickTile(
+      child: SessionQuickTile(
         icon: icon,
         label: label,
         danger: danger,
@@ -820,11 +853,11 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
       widget.onClose();
     }
 
-    return _Group(
+    return SessionGroup(
       padding: const EdgeInsets.all(8),
       children: [
         if (ctrl.hostStatus.allowPrivacyScreen) ...[
-          _QuickTile(
+          SessionQuickTile(
             icon: Icons.privacy_tip_outlined,
             label: '隐私屏',
             compact: true,
@@ -871,108 +904,6 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   }
 }
 
-class _PanelShell extends StatelessWidget {
-  const _PanelShell({
-    required this.child,
-    this.surfaceKey,
-    this.docked = false,
-    this.isLandscape = false,
-  });
-
-  final Widget child;
-  final Key? surfaceKey;
-  final bool docked;
-  final bool isLandscape;
-
-  static const double _radius = 18;
-
-  @override
-  Widget build(BuildContext context) {
-    if (docked) {
-      final border = isLandscape
-          ? const Border(
-              left: BorderSide(
-                color: OsmiumColors.sessionGlassBorder,
-                width: 0.75,
-              ),
-            )
-          : const Border(
-              top: BorderSide(
-                color: OsmiumColors.sessionGlassBorder,
-                width: 0.75,
-              ),
-            );
-      return ClipRect(
-        key: surfaceKey,
-        child: BackdropFilter(
-          filter: OsmiumGlass.filter(28),
-          child: ColoredBox(
-            color: OsmiumColors.sessionGlassPanelFill,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.white.withValues(alpha: 0.06),
-                    Colors.transparent,
-                  ],
-                  stops: const [0, 0.35],
-                ),
-                border: border,
-              ),
-              child: child,
-            ),
-          ),
-        ),
-      );
-    }
-
-    final shape = BorderRadius.circular(_radius);
-    return DecoratedBox(
-      key: surfaceKey,
-      decoration: BoxDecoration(
-        borderRadius: shape,
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x5A000000),
-            blurRadius: 30,
-            offset: Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: shape,
-        child: BackdropFilter(
-          filter: OsmiumGlass.filter(28),
-          child: ColoredBox(
-            color: OsmiumColors.sessionGlassPanelFill,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: shape,
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.white.withValues(alpha: 0.08),
-                    Colors.transparent,
-                  ],
-                  stops: const [0, 0.4],
-                ),
-                border: Border.all(
-                  color: OsmiumColors.sessionGlassBorder,
-                  width: 0.85,
-                ),
-              ),
-              child: child,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 enum _PendingPower {
   restart(4, Icons.restart_alt_rounded, '重启', '重启'),
   shutdown(5, Icons.power_settings_new_rounded, '关闭', '关机');
@@ -1014,7 +945,7 @@ class _PowerConfirm extends StatelessWidget {
             onTap: () {},
             child: SizedBox(
               width: 296,
-              child: _PanelShell(
+              child: SessionPanelShell(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 24, 20, 18),
                   child: Column(
@@ -1118,292 +1049,6 @@ class _ConfirmButton extends StatelessWidget {
   }
 }
 
-class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text, {this.first = false});
-
-  final String text;
-  final bool first;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(4, first ? 2 : 18, 4, 8),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontFamily: OsmiumTheme.fontFamily,
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
-          color: Colors.white.withValues(alpha: 0.5),
-        ),
-      ),
-    );
-  }
-}
-
-/// A rounded glass card holding one section's rows.
-class _Group extends StatelessWidget {
-  const _Group({
-    required this.children,
-    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-  });
-
-  final List<Widget> children;
-  final EdgeInsetsGeometry padding;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.055),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: OsmiumColors.sessionGlassHairline,
-          width: 0.75,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
-    );
-  }
-}
-
-class _QuickTile extends StatelessWidget {
-  const _QuickTile({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.active = false,
-    this.danger = false,
-    this.compact = false,
-  });
-
-  final IconData icon;
-  final String label;
-
-  /// Null shows the tile in its current state without taking taps.
-  final VoidCallback? onTap;
-  final bool active;
-  final bool danger;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = danger
-        ? OsmiumColors.dangerBgDark.withValues(alpha: 0.6)
-        : active
-        ? OsmiumColors.accentOnGlass.withValues(alpha: 0.2)
-        : Colors.white.withValues(alpha: compact ? 0.06 : 0.075);
-    final borderColor = danger
-        ? OsmiumColors.dangerFgDark.withValues(alpha: 0.28)
-        : active
-        ? OsmiumColors.accentOnGlass.withValues(alpha: 0.5)
-        : OsmiumColors.sessionGlassHairline;
-    final fg = danger
-        ? OsmiumColors.dangerFgDark
-        : active
-        ? OsmiumColors.accentOnGlass
-        : Colors.white.withValues(alpha: 0.9);
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap == null
-          ? null
-          : () {
-              OsmiumHaptics.selection();
-              onTap!();
-            },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        height: compact ? 54 : 62,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(compact ? 10 : 13),
-          border: Border.all(color: borderColor, width: 0.75),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: compact ? 18 : 21, color: fg),
-            SizedBox(height: compact ? 4 : 6),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: OsmiumTheme.fontFamily,
-                fontSize: compact ? 11 : 10.5,
-                fontWeight: FontWeight.w500,
-                color: fg,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _GroupButton extends StatelessWidget {
-  const _GroupButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        OsmiumHaptics.selection();
-        onTap();
-      },
-      child: Container(
-        height: 40,
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: OsmiumColors.sessionGlassHairline,
-            width: 0.75,
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 16, color: Colors.white.withValues(alpha: 0.82)),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: OsmiumTheme.fontFamily,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Equal-width segmented choice; [selected] of -1 highlights nothing.
-class _Segmented extends StatelessWidget {
-  const _Segmented({
-    required this.labels,
-    required this.selected,
-    required this.onSelect,
-    this.icons,
-    this.height = 32,
-    this.mono = false,
-  });
-
-  final List<String> labels;
-  final List<IconData>? icons;
-  final int selected;
-  final ValueChanged<int> onSelect;
-  final double height;
-  final bool mono;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: height,
-      padding: const EdgeInsets.all(2.5),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.22),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: OsmiumColors.sessionGlassHairline,
-          width: 0.75,
-        ),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  if (i == selected) return;
-                  OsmiumHaptics.selection();
-                  onSelect(i);
-                },
-                child: AnimatedContainer(
-                  duration: OsmiumMotion.durationOr(
-                    context,
-                    OsmiumMotion.quick,
-                  ),
-                  curve: MiuixMotion.standardDecelerate,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: i == selected
-                        ? Colors.white.withValues(alpha: 0.16)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(7.5),
-                    border: Border.all(
-                      color: i == selected
-                          ? Colors.white.withValues(alpha: 0.1)
-                          : Colors.transparent,
-                      width: 0.75,
-                    ),
-                  ),
-                  child: _segmentLabel(i),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _segmentLabel(int i) {
-    final on = i == selected;
-    final color = on ? Colors.white : Colors.white.withValues(alpha: 0.58);
-    final text = Text(
-      labels[i],
-      maxLines: 1,
-      overflow: TextOverflow.clip,
-      style: mono
-          ? OsmiumTheme.monoStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: color,
-            )
-          : TextStyle(
-              fontFamily: OsmiumTheme.fontFamily,
-              fontSize: 12.5,
-              fontWeight: on ? FontWeight.w600 : FontWeight.w500,
-              color: color,
-            ),
-    );
-    final icon = icons?[i];
-    if (icon == null) return text;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(icon, size: 15, color: on ? OsmiumColors.accentOnGlass : color),
-        const SizedBox(width: 6),
-        Flexible(child: text),
-      ],
-    );
-  }
-}
-
 class _LabeledRow extends StatelessWidget {
   const _LabeledRow({required this.label, required this.child});
 
@@ -1428,102 +1073,6 @@ class _LabeledRow extends StatelessWidget {
             ),
           ),
           Expanded(child: child),
-        ],
-      ),
-    );
-  }
-}
-
-class _SliderRow extends StatelessWidget {
-  const _SliderRow({
-    required this.label,
-    required this.valueText,
-    required this.value,
-    required this.min,
-    required this.max,
-    required this.onChanged,
-  });
-
-  final String label;
-  final String valueText;
-  final double value;
-  final double min;
-  final double max;
-  final ValueChanged<double> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Column(
-        // The slider sizes to its constraints; loose ones collapse it to zero.
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontFamily: OsmiumTheme.fontFamily,
-                  fontSize: 13.5,
-                  color: Colors.white.withValues(alpha: 0.86),
-                ),
-              ),
-              const Spacer(),
-              Text(
-                valueText,
-                style: OsmiumTheme.monoStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: OsmiumColors.accentOnGlass,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          MiuixSlider(
-            value: value.clamp(min, max),
-            min: min,
-            max: max,
-            height: 24,
-            onValueChanged: onChanged,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ToggleRow extends StatelessWidget {
-  const _ToggleRow({
-    required this.label,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final String label;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 46,
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: OsmiumTheme.fontFamily,
-                fontSize: 13.5,
-                color: Colors.white.withValues(alpha: 0.92),
-              ),
-            ),
-          ),
-          MiuixSwitch(value: value, onChanged: onChanged),
         ],
       ),
     );
