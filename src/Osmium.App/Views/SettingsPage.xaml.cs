@@ -774,8 +774,7 @@ public sealed partial class SettingsPage : Page
         RowConnectionMode.Title = LocalizationService.GetString("Set_ConnectionMode");
         RowConnectionMode.Description = LocalizationService.GetString("Set_ConnectionModeDesc");
         LocalizationService.SetComboItems(ConnectionModeCombo,
-            ("Set_ConnModeAuto", "0"), ("Set_ConnModePunch", "1"), ("Set_ConnModeDirect", "2"),
-            ("Set_ConnModeRelay", "3"));
+            ("Set_ConnModeAuto", "0"), ("Set_ConnModeRelay", "1"));
         RowConservativeNatPunch.Title = LocalizationService.GetString("Set_ConservativeNatPunch");
         RowConservativeNatPunch.Description = LocalizationService.GetString("Set_ConservativeNatPunchDesc");
         RowUdpPort.Title = LocalizationService.GetString("Set_UdpPort");

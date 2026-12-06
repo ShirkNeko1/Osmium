@@ -41,17 +41,6 @@ public sealed partial class P2PCoordinator : IDisposable
             }
 
             bool relayOnly = _settings.Settings.RelayOnly || args.RelayOnly;
-            // The host enforces its own connection method too: unless it allows the relay, it will
-            // neither honour an explicit relay request nor bind a relay when the controller falls
-            // back, so "direct only" really means no relay traffic on this machine.
-            var hostMode = _settings.Settings.ConnectionMode;
-            bool hostRelayAllowed = hostMode is RemoteConnectionMode.Auto or RemoteConnectionMode.RelayOnly;
-            if (args.RelayOnly && !hostRelayAllowed)
-            {
-                await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId, "RELAY_NOT_ALLOWED",
-                    "Host connection method does not allow the Cloud Relay");
-                return;
-            }
 
             bool hostEncrypt = args.EncryptionRequired || _settings.Settings.EnableEncryption;
             if (args.EnableEncryption != hostEncrypt)
@@ -572,12 +561,7 @@ public sealed partial class P2PCoordinator : IDisposable
                                 }
 
                                 bool aReady = aPunchOk != 0;
-                                if (!aReady && !hostRelayAllowed)
-                                {
-                                    _log.Info("Host independent audio skipped: connection method forbids the Cloud Relay");
-                                }
-
-                                if (!aReady && hostRelayAllowed && !audioCt.IsCancellationRequested)
+                                if (!aReady && !audioCt.IsCancellationRequested)
                                 {
                                     try
                                     {
@@ -748,15 +732,6 @@ public sealed partial class P2PCoordinator : IDisposable
 
                     async Task<bool> SwitchHostToCloudRelayAsync()
                     {
-                        if (!hostRelayAllowed)
-                        {
-                            _log.Warn(
-                                $"Host connection method {hostMode} forbids the Cloud Relay; ending session {args.SessionId}");
-                            _ = _signaling.SendSessionEndAsync(args.SessionId, args.ClientDeviceId,
-                                "HOST_RELAY_BLOCKED", role: "host");
-                            return false;
-                        }
-
                         try
                         {
                             if (string.IsNullOrWhiteSpace(bridge.RelayToken) && !relayFallbackTcs.Task.IsCompleted)

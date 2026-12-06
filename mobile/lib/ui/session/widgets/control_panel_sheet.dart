@@ -14,6 +14,7 @@ import '../../../core/theme/osmium_motion.dart';
 import '../../../core/theme/osmium_theme.dart';
 import '../../../services/session/aux_channel.dart';
 import '../../../services/session/remote_session_controller.dart';
+import 'port_mapping_sheet.dart';
 import 'session_signals.dart';
 import 'virtual_keyboard_overlay.dart';
 
@@ -166,6 +167,16 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     if (path == null || path.isEmpty) return;
     await widget.controller.sendFile(File(path));
     if (mounted) widget.onClose();
+  }
+
+  Future<void> _openPortMapping() async {
+    widget.onClose();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => PortMappingSheet(controller: widget.controller),
+    );
   }
 
   @override
@@ -744,6 +755,14 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                 ),
               ),
             ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _GroupButton(
+            icon: Icons.alt_route_rounded,
+            label: '端口映射',
+            onTap: _openPortMapping,
           ),
         ),
         if (widget.onOpenChat != null)

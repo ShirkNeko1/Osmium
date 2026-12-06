@@ -17,12 +17,14 @@ import '../../core/models/account_models.dart';
 import '../../core/models/device_identity.dart';
 import '../../core/models/host_status.dart';
 import '../../core/models/osmium_settings.dart';
+import '../../core/models/port_mapping_rule.dart';
 import '../../core/models/remote_session_profile.dart';
 import '../engine/osmium_engine.dart';
 import '../engine/platform_bridge.dart';
 import '../signaling/signaling_client.dart';
 import 'aux_channel.dart';
 import 'community_relay_connection.dart';
+import 'port_mapping_client.dart';
 import 'remote_chat_service.dart';
 
 enum SessionPhase {
@@ -288,6 +290,7 @@ class RemoteSessionController extends ChangeNotifier {
   String _hostName = '';
   String get hostName =>
       _hostName.isNotEmpty ? _hostName : (_request?.targetDeviceName ?? '');
+  String get targetDeviceId => _request?.targetDeviceId ?? '';
 
   int? _textureId;
   int? get textureId => _textureId;
@@ -362,6 +365,7 @@ class RemoteSessionController extends ChangeNotifier {
   Timer? _statsTimer;
 
   AuxTransferChannel? _auxChannel;
+  PortMappingClient? _portMapping;
   StreamSubscription<NativeInputEvent>? _nativeInputSub;
   StreamSubscription<(String, String)>? _sessionEndSub;
   StreamSubscription<String>? _relayBitrateSub;
@@ -1752,10 +1756,15 @@ class RemoteSessionController extends ChangeNotifier {
 
   void _setupRuntimePipelines() {
     _auxChannel?.dispose();
+    _portMapping?.dispose();
     _auxChannel = AuxTransferChannel(
       sendRaw: (bytes) => engine.sendAuxData(_sessionHandle, bytes),
       reliableUnderlyingTransport: _reliableAuxTransport,
     );
+    _portMapping = PortMappingClient(
+      channel: _auxChannel!,
+      log: (message) => _emitToast(message),
+    )..listen();
     _auxChannel!.sendFeatureConfig(
       sharedClipboard: _settings.sharedClipboardEnabled,
       fileTransfer: _settings.fileTransferEnabled,
@@ -2450,6 +2459,18 @@ class RemoteSessionController extends ChangeNotifier {
     await _auxChannel!.sendFile(file);
   }
 
+  /// Starts one port mapping rule; null means the tunnel is listening.
+  Future<String?> startPortMapping(PortMappingRule rule) async {
+    final client = _portMapping;
+    if (client == null) return '远程会话已结束。';
+    return client.start(rule);
+  }
+
+  void stopPortMapping(String ruleId) => _portMapping?.stop(ruleId);
+
+  bool isPortMappingEnabled(String ruleId) =>
+      _portMapping?.isEnabled(ruleId) ?? false;
+
   Future<void> disconnect({
     bool notifySignaling = true,
     bool resetState = true,
@@ -2512,6 +2533,8 @@ class RemoteSessionController extends ChangeNotifier {
     await _auxProgressSub?.cancel();
     _auxProgressSub = null;
 
+    _portMapping?.dispose();
+    _portMapping = null;
     _auxChannel?.dispose();
     _auxChannel = null;
 
