@@ -793,54 +793,6 @@ public sealed class OsmiumSettings
         set;
     } = false;
 
-    public bool HostAllowPortForward
-    {
-        get;
-        set;
-    } = true;
-
-    public bool HostAllowRemoteFiles
-    {
-        get;
-        set;
-    } = true;
-
-    public string RemoteFileRoot
-    {
-        get;
-        set;
-    } = string.Empty;
-
-    public bool PortForwardSocksEnabled
-    {
-        get;
-        set;
-    } = false;
-
-    public int PortForwardSocksPort
-    {
-        get;
-        set;
-    } = 1080;
-
-    public bool PortForwardHttpEnabled
-    {
-        get;
-        set;
-    } = false;
-
-    public int PortForwardHttpPort
-    {
-        get;
-        set;
-    } = 8080;
-
-    public List<PortForwardRule> PortForwardRules
-    {
-        get;
-        set;
-    } = new();
-
     public FileTransferDirection FileTransferDirection
     {
         get;

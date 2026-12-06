@@ -23,9 +23,7 @@ import '../engine/platform_bridge.dart';
 import '../signaling/signaling_client.dart';
 import 'aux_channel.dart';
 import 'community_relay_connection.dart';
-import 'port_forward_channel.dart';
 import 'remote_chat_service.dart';
-import 'session_tools.dart';
 
 enum SessionPhase {
   idle,
@@ -364,7 +362,6 @@ class RemoteSessionController extends ChangeNotifier {
   Timer? _statsTimer;
 
   AuxTransferChannel? _auxChannel;
-  PortForwardChannel? _portForwardChannel;
   StreamSubscription<NativeInputEvent>? _nativeInputSub;
   StreamSubscription<(String, String)>? _sessionEndSub;
   StreamSubscription<String>? _relayBitrateSub;
@@ -1753,46 +1750,12 @@ class RemoteSessionController extends ChangeNotifier {
     }
   }
 
-  /// Re-applies the rules the user configured for this device before the session started.
-  Future<void> _applyStoredTools(String? deviceId) async {
-    await SessionTools.restore();
-
-    final pf = _portForwardChannel;
-    if (pf == null || deviceId == null || deviceId.isEmpty) return;
-
-    final rules = SessionTools.rulesFor(deviceId);
-    if (rules.isNotEmpty) {
-      unawaited(pf.applyRules(rules));
-    }
-
-    if (SessionTools.socksEnabled || SessionTools.httpEnabled) {
-      pf.applyProxy(
-        socksEnabled: SessionTools.socksEnabled,
-        socksPort: SessionTools.socksPort,
-        httpEnabled: SessionTools.httpEnabled,
-        httpPort: SessionTools.httpPort,
-      );
-    }
-  }
-
   void _setupRuntimePipelines() {
     _auxChannel?.dispose();
     _auxChannel = AuxTransferChannel(
       sendRaw: (bytes) => engine.sendAuxData(_sessionHandle, bytes),
       reliableUnderlyingTransport: _reliableAuxTransport,
     );
-
-    _portForwardChannel?.dispose();
-    _portForwardChannel = PortForwardChannel(
-      sendRaw: (bytes) => engine.sendAuxData(_sessionHandle, bytes),
-    );
-
-    final targetDeviceId = _request?.targetDeviceId;
-    SessionTools.attach(
-      deviceId: targetDeviceId,
-      portForwardChannel: _portForwardChannel!,
-    );
-    unawaited(_applyStoredTools(targetDeviceId));
     _auxChannel!.sendFeatureConfig(
       sharedClipboard: _settings.sharedClipboardEnabled,
       fileTransfer: _settings.fileTransferEnabled,
@@ -1907,8 +1870,6 @@ class RemoteSessionController extends ChangeNotifier {
             } catch (_) {}
             break;
           case 3: // AuxData
-            final pf = _portForwardChannel;
-            if (pf != null && pf.handleIncomingPacket(ev.payload)) break;
             _auxChannel?.handleIncomingPacket(ev.payload);
             break;
           case 6: // HostTextFocus
@@ -2553,11 +2514,6 @@ class RemoteSessionController extends ChangeNotifier {
 
     _auxChannel?.dispose();
     _auxChannel = null;
-
-    final pf = _portForwardChannel;
-    _portForwardChannel = null;
-    SessionTools.clear(pf);
-    pf?.dispose();
 
     if (notifySignaling &&
         !_signalingEndSent &&

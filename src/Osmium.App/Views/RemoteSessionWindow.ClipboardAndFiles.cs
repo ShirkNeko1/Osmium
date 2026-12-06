@@ -16,8 +16,6 @@ public sealed partial class RemoteSessionWindow : Window
 
     private OsmiumAuxDataDelegate? _auxDataDel;
     private AuxTransferChannel? _auxChannel;
-    private PortForwardChannel? _portForwardChannel;
-    private RemoteFileChannel? _remoteFileChannel;
     private PortMappingClient? _portMapping;
     private FileWorkspace? _fileWorkspace;
     private FileWorkspaceQueue? _workspaceQueue;
@@ -92,23 +90,16 @@ public sealed partial class RemoteSessionWindow : Window
         Volatile.Write(ref _uploadRoute, _launchArgs.TransportRoute);
         _ = Task.Run(() => WindowsClipboardHelper.CleanupOldStagingDirs(TimeSpan.FromHours(6)));
 
-        Func<byte[], int, bool> sendAux = (data, len) =>
-        {
-            IntPtr h = Volatile.Read(ref _clientHandle);
-            if (h == IntPtr.Zero || _isClosed || _remoteSessionEnded) return false;
-            return NativeMethods.Osmium_ClientSendAuxData(h, data, len) != 0;
-        };
-
         var channel = new AuxTransferChannel(
             isController: true,
-            sendRaw: sendAux,
+            sendRaw: (data, len) =>
+            {
+                IntPtr h = Volatile.Read(ref _clientHandle);
+                if (h == IntPtr.Zero || _isClosed || _remoteSessionEnded) return false;
+                return NativeMethods.Osmium_ClientSendAuxData(h, data, len) != 0;
+            },
             log: App.Engine.Logging,
             reliableUnderlyingTransport: _launchArgs.TransportRoute == 4 || _launchArgs.KcpEnabled);
-
-        // Port forwarding and the remote file browser share the same auxiliary lane; each one
-        // only claims the frame kinds it owns.
-        var portForward = new PortForwardChannel(isController: true, sendRaw: sendAux, log: App.Engine.Logging);
-        var remoteFiles = new RemoteFileChannel(isController: true, sendRaw: sendAux, log: App.Engine.Logging);
 
         channel.ValidateIncomingTransfer = (type, totalBytes) =>
         {
@@ -215,18 +206,11 @@ public sealed partial class RemoteSessionWindow : Window
         {
             if (dataPtr == IntPtr.Zero || length <= 0 || _isClosed || _remoteSessionEnded) return;
             var ch = Volatile.Read(ref _auxChannel);
-            var pf = Volatile.Read(ref _portForwardChannel);
-            var rf = Volatile.Read(ref _remoteFileChannel);
-            if (ch == null && pf == null && rf == null) return;
+            if (ch == null) return;
             byte[] copy = new byte[length];
             Marshal.Copy(dataPtr, copy, 0, length);
-            if (pf != null && pf.HandleIncomingPacket(copy)) return;
-            if (rf != null && rf.HandleIncomingPacket(copy)) return;
-            ch?.HandleIncomingPacket(copy);
+            ch.HandleIncomingPacket(copy);
         };
-
-        Volatile.Write(ref _portForwardChannel, portForward);
-        Volatile.Write(ref _remoteFileChannel, remoteFiles);
 
         if (_launchArgs.Encrypted)
         {
@@ -240,47 +224,16 @@ public sealed partial class RemoteSessionWindow : Window
                 App.Engine.SettingsService.Settings.ParallelFileTransfers);
         }
         Volatile.Write(ref _auxChannel, channel);
-
-        SessionDataHub.SetCurrent(_launchArgs.TargetDeviceId, portForward, remoteFiles);
     }
 
     private void StartAuxTransferAfterSessionReady()
     {
         SendAuxFeatureConfig();
-        ApplySavedPortForwardSettings();
 
         if (_sharedClipboardEnabled || _fileTransferEnabled)
         {
             TriggerControllerClipboardCheck(forceClipboardSync: _sharedClipboardEnabled, isActivationTrigger: true);
         }
-    }
-
-    /// <summary>Starts the forwarding rules and proxy listeners saved for this device.</summary>
-    private void ApplySavedPortForwardSettings()
-    {
-        var pf = Volatile.Read(ref _portForwardChannel);
-        if (pf == null) return;
-
-        var s = App.Engine.SettingsService.Settings;
-        string deviceId = _launchArgs.TargetDeviceId ?? string.Empty;
-        var rules = s.PortForwardRules
-            .Where(r => string.IsNullOrEmpty(r.DeviceId) ||
-                        string.Equals(r.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                pf.ApplyRules(rules);
-                pf.ApplyProxy(s.PortForwardSocksEnabled, s.PortForwardSocksPort,
-                    s.PortForwardHttpEnabled, s.PortForwardHttpPort);
-            }
-            catch (Exception ex)
-            {
-                App.Engine.Logging.Warn($"Apply port forwarding failed: {ex.Message}");
-            }
-        });
     }
 
     private void DisposeAuxTransferChannel()
@@ -294,13 +247,6 @@ public sealed partial class RemoteSessionWindow : Window
             ch.TransferProgressChanged -= OnAuxTransferProgressChanged;
             ch.Dispose();
         }
-
-        var pf = Interlocked.Exchange(ref _portForwardChannel, null);
-        SessionDataHub.Clear(pf);
-        pf?.Dispose();
-
-        var rf = Interlocked.Exchange(ref _remoteFileChannel, null);
-        rf?.Dispose();
     }
 
     private void SendAuxFeatureConfig(bool force = true)

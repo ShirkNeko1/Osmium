@@ -15,7 +15,6 @@ import '../auth/login_page.dart';
 import '../auth/qr_scanner_page.dart';
 import '../shared/home_widgets.dart';
 import '../shared/session_launcher.dart';
-import '../session/tools/port_forward_page.dart';
 import '../widgets/osmium_dock_scope.dart';
 import '../widgets/osmium_motion_widgets.dart';
 
@@ -765,22 +764,6 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
                 onClick: () => _handlePowerMenuTap(device, 'shutdown'),
               ),
             ],
-            MiuixArrowPreference(
-              title: '端口转发',
-              startAction: const OsmiumPrefIcon(Icons.swap_horiz_rounded),
-              onClick: () {
-                OsmiumHaptics.selection();
-                _dismissSheet();
-                Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) => PortForwardPage(
-                      deviceId: device.deviceId,
-                      deviceName: device.displayName,
-                    ),
-                  ),
-                );
-              },
-            ),
             MiuixArrowPreference(
               title: '重命名',
               startAction: const OsmiumPrefIcon(Icons.edit_outlined),
