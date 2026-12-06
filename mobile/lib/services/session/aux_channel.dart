@@ -9,7 +9,8 @@ enum AuxTransferType {
   clipboardText(1),
   clipboardImage(2),
   fileBatch(3),
-  desktopWallpaper(4);
+  desktopWallpaper(4),
+  portMapping(6);
 
   const AuxTransferType(this.wireValue);
   final int wireValue;
@@ -19,6 +20,7 @@ enum AuxTransferType {
     2 => AuxTransferType.clipboardImage,
     3 => AuxTransferType.fileBatch,
     4 => AuxTransferType.desktopWallpaper,
+    6 => AuxTransferType.portMapping,
     _ => null,
   };
 }
@@ -127,6 +129,7 @@ class AuxTransferChannel {
 
   static const int _chunkSize = 1160;
   static const int _windowSize = 48;
+  static const int _maxPortPacketBytes = 16 * 1024 + 5;
 
   static final List<int> _crc32Table = _buildCrc32Table();
 
@@ -145,12 +148,26 @@ class AuxTransferChannel {
   final _clipboardTextCtrl = StreamController<String>.broadcast();
   final _filesReceivedCtrl = StreamController<List<String>>.broadcast();
   final _desktopWallpaperCtrl = StreamController<Uint8List>.broadcast();
+  final _portPacketCtrl = StreamController<Uint8List>.broadcast();
   final _progressCtrl = StreamController<AuxTransferProgressEvent>.broadcast();
 
   Stream<String> get clipboardTextStream => _clipboardTextCtrl.stream;
   Stream<List<String>> get filesReceivedStream => _filesReceivedCtrl.stream;
   Stream<Uint8List> get desktopWallpaperStream => _desktopWallpaperCtrl.stream;
+
+  /// Port mapping control and data packets relayed by the host.
+  Stream<Uint8List> get portPacketStream => _portPacketCtrl.stream;
   Stream<AuxTransferProgressEvent> get progressStream => _progressCtrl.stream;
+
+  /// Sends one port mapping packet; the host accepts at most 16 KiB plus the
+  /// five byte header and rejects anything smaller.
+  bool sendPortPacket(Uint8List packet) {
+    if (_disposed || packet.length < 5 || packet.length > _maxPortPacketBytes) {
+      return false;
+    }
+    _startOutgoing(AuxTransferType.portMapping, packet, 1, 'port');
+    return true;
+  }
 
   void sendFeatureConfig({
     required bool sharedClipboard,
@@ -289,6 +306,11 @@ class AuxTransferChannel {
     }
     if (type == AuxTransferType.desktopWallpaper &&
         (totalBytes <= 0 || totalBytes > 4 * 1024 * 1024)) {
+      _sendStartAck(id, false, 2);
+      return;
+    }
+    if (type == AuxTransferType.portMapping &&
+        (totalBytes < 5 || totalBytes > _maxPortPacketBytes)) {
       _sendStartAck(id, false, 2);
       return;
     }
@@ -445,6 +467,10 @@ class AuxTransferChannel {
     } else if (inc.type == AuxTransferType.desktopWallpaper) {
       if (bytes.isNotEmpty && bytes.length == inc.totalBytes) {
         _desktopWallpaperCtrl.add(bytes);
+      }
+    } else if (inc.type == AuxTransferType.portMapping) {
+      if (bytes.length >= 5) {
+        _portPacketCtrl.add(bytes);
       }
     } else if (inc.type == AuxTransferType.fileBatch && bytes.length >= 4) {
       try {
@@ -646,6 +672,7 @@ class AuxTransferChannel {
     _clipboardTextCtrl.close();
     _filesReceivedCtrl.close();
     _desktopWallpaperCtrl.close();
+    _portPacketCtrl.close();
     _progressCtrl.close();
   }
 }

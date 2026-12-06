@@ -1221,6 +1221,23 @@ public sealed partial class P2PCoordinator : IDisposable
         bool punchEnabled = connectionMode != RemoteConnectionMode.DirectOnly;
         bool relayFallbackAllowed = connectionMode is RemoteConnectionMode.Auto or RemoteConnectionMode.RelayOnly;
         _log.Info($"Connecting with method {connectionMode} (punch={punchEnabled}, relayFallback={relayFallbackAllowed})");
+
+        // Punch-only and direct-only keep their promise for 35 seconds; if the session still
+        // has not come up by then, behave like Automatic.
+        DateTime strictDeadline = DateTime.UtcNow.AddSeconds(35);
+        async Task RelaxToAutoAsync(CancellationToken token)
+        {
+            TimeSpan remaining = strictDeadline - DateTime.UtcNow;
+            if (remaining > TimeSpan.Zero)
+            {
+                await Task.Delay(remaining, token);
+            }
+
+            punchEnabled = true;
+            relayFallbackAllowed = true;
+            _log.Info($"Connection method {connectionMode} timed out after 35s; falling back to Automatic");
+        }
+
         IntPtr transport = IntPtr.Zero;
         IntPtr audioTransport = IntPtr.Zero;
         Task<(IntPtr Handle, string CandidatesJson)>? preTransportTask = null;
@@ -1486,8 +1503,10 @@ public sealed partial class P2PCoordinator : IDisposable
 
                 if (challenge.RelayOnly && !relayFallbackAllowed)
                 {
-                    return (false, Tr("Conn_ModeRelayRequired",
-                        "The host requires a Cloud Relay connection, which the selected connection method does not allow"));
+                    ReportStage(Tr("Conn_ModeAutoFallback",
+                        "Connection method timed out, switching back to Automatic..."));
+                    await RelaxToAutoAsync(ct);
+                    ct.ThrowIfCancellationRequested();
                 }
 
                 relayOnly |= challenge.RelayOnly;
@@ -1713,12 +1732,31 @@ public sealed partial class P2PCoordinator : IDisposable
                             }
 
                             bool audioReady = audioPunchOk != 0;
-                            if (!audioReady && !relayFallbackAllowed)
+                            bool audioRelayAllowed = relayFallbackAllowed;
+                            if (!audioReady && !audioRelayAllowed)
                             {
-                                _log.Info("Independent audio skipped: connection method forbids the cloud relay");
+                                // Strict modes hold the relay until their 35s window closes.
+                                TimeSpan audioHold = strictDeadline - DateTime.UtcNow;
+                                if (audioHold > TimeSpan.Zero)
+                                {
+                                    try
+                                    {
+                                        await Task.Delay(audioHold, audioCt);
+                                    }
+                                    catch (OperationCanceledException)
+                                    {
+                                        return;
+                                    }
+                                }
+
+                                audioRelayAllowed = !audioCt.IsCancellationRequested;
+                                if (audioRelayAllowed)
+                                {
+                                    _log.Info("Connection method window elapsed: allowing the audio relay");
+                                }
                             }
 
-                            if (!audioReady && relayFallbackAllowed && !audioCt.IsCancellationRequested)
+                            if (!audioReady && audioRelayAllowed && !audioCt.IsCancellationRequested)
                             {
                                 try
                                 {
@@ -1953,16 +1991,14 @@ public sealed partial class P2PCoordinator : IDisposable
                 {
                     if (!relayFallbackAllowed)
                     {
-                        ReportStage(Tr("Conn_DirectOnlyNoRelay",
-                            "No direct connection possible with the current connection method..."));
                         string directState =
                             skipDirectVideo ? "no usable direct candidates" : "direct connection failed";
-                        _log.Warn($"Connection method {connectionMode} forbids the cloud relay ({directState})");
-                        return (false, connectionMode == RemoteConnectionMode.DirectOnly
-                            ? Tr("Conn_DirectOnlyFailed",
-                                "Could not establish a direct connection, and this connection method does not allow the Cloud Relay")
-                            : Tr("Conn_PunchOnlyFailed",
-                                "Could not establish a peer-to-peer connection, and this connection method does not allow the Cloud Relay"));
+                        ReportStage(Tr("Conn_ModeAutoFallback",
+                            "Connection method timed out, switching back to Automatic..."));
+                        _log.Warn($"Connection method {connectionMode} could not connect ({directState}); " +
+                                  "waiting out the 35s window before Automatic fallback");
+                        await RelaxToAutoAsync(ct);
+                        ct.ThrowIfCancellationRequested();
                     }
 
                     if (!skipDirectVideo)

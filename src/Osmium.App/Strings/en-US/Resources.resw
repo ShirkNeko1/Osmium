@@ -224,10 +224,10 @@
   <data name="Set_SignalingServerDesc" xml:space="preserve"><value>Leave empty for the official server. Takes effect immediately.</value></data>
   <data name="Set_RelayOnly" xml:space="preserve"><value>Cloud relay only</value></data>
   <data name="Set_ConnectionMode" xml:space="preserve"><value>Connection method</value></data>
-  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>How this computer reaches other devices when it starts a remote session. The controlled device still uses its own setting for its outgoing sessions.</value></data>
-  <data name="Set_ConnModeAuto" xml:space="preserve"><value>Automatic (direct first, relay on failure)</value></data>
-  <data name="Set_ConnModePunch" xml:space="preserve"><value>Peer-to-peer only (NAT punch, no relay)</value></data>
-  <data name="Set_ConnModeDirect" xml:space="preserve"><value>Direct only (no NAT punch, no relay)</value></data>
+  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>How this computer reaches other devices when it starts a remote session. Punch-only and Direct-only fall back to Automatic after 35 seconds.</value></data>
+  <data name="Set_ConnModeAuto" xml:space="preserve"><value>Automatic</value></data>
+  <data name="Set_ConnModePunch" xml:space="preserve"><value>Peer-to-peer only</value></data>
+  <data name="Set_ConnModeDirect" xml:space="preserve"><value>Direct only</value></data>
   <data name="Set_ConnModeRelay" xml:space="preserve"><value>Cloud relay only</value></data>
   <data name="Set_ConservativeNatPunch" xml:space="preserve"><value>Conservative NAT Punch</value></data>
   <data name="Set_ConservativeNatPunchDesc" xml:space="preserve"><value>Lower local P2P probe concurrency if your router drops packets or stalls</value></data>
@@ -722,6 +722,7 @@
   <data name="Acc_RegistrationDisabled" xml:space="preserve"><value>Registration is unavailable on this server.</value></data>
   <data name="Conn_RelayFailed" xml:space="preserve"><value>Could not connect to Cloud Relay</value></data>
   <data name="Conn_SwitchingRelay" xml:space="preserve"><value>Direct connection unavailable, switching to Cloud Relay...</value></data>
+  <data name="Conn_ModeAutoFallback" xml:space="preserve"><value>No connection within 35 seconds, switching back to Automatic...</value></data>
   <data name="Conn_DirectOnlyNoRelay" xml:space="preserve"><value>No direct path available with the current connection method...</value></data>
   <data name="Conn_DirectOnlyFailed" xml:space="preserve"><value>Could not establish a direct connection, and the current connection method does not allow the Cloud Relay</value></data>
   <data name="Conn_PunchOnlyFailed" xml:space="preserve"><value>Could not establish a peer-to-peer connection, and the current connection method does not allow the Cloud Relay</value></data>
@@ -1179,4 +1180,8 @@
   <data name="Host_RowPopupWindowOnConnectDesc" xml:space="preserve"><value>Automatically restore and show the Osmium main window whenever this computer is remotely controlled (off by default)</value></data>
   <data name="Host_RowPopupWindowOnlyNonSameAccount" xml:space="preserve"><value>Skip popup for same-account connections</value></data>
   <data name="Host_RowPopupWindowOnlyNonSameAccountDesc" xml:space="preserve"><value>Do not pop up the app window when a device signed into the same account connects; only pop up for other users</value></data>
+  <data name="Acc_ClientUpdateRequiredTitle" xml:space="preserve"><value>Update Osmium to sign in</value></data>
+  <data name="Acc_OpenReleasesBtn" xml:space="preserve"><value>Open downloads</value></data>
+  <data name="Nav_PortMapping" xml:space="preserve"><value>Port Mapping</value></data>
+  <data name="Peer_UploadFilesAction" xml:space="preserve"><value>Upload files</value></data>
 </root>

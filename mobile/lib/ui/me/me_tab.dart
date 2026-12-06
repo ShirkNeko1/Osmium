@@ -1815,14 +1815,25 @@ class _MeTabState extends ConsumerState<MeTab> {
                                       _update(s.copyWith(enableAudio: v)),
                                 ),
                                 const OsmiumCardDivider(),
-                                MiuixSwitchPreference(
-                                  title: '仅使用云端中继',
+                                MiuixOverlayDropdownPreference(
+                                  title: '连接方式',
+                                  summary: '仅作用于本机发起的连接；仅打洞/仅直连 35 秒未连上会回到自动',
                                   startAction: const OsmiumPrefIcon(
                                     Icons.cloud_outlined,
                                   ),
-                                  value: s.relayOnly,
-                                  onChanged: (v) =>
-                                      _update(s.copyWith(relayOnly: v)),
+                                  items: const [
+                                    '自动',
+                                    '仅打洞',
+                                    '仅直连',
+                                    '仅中转',
+                                  ],
+                                  selectedIndex: s.connectionMode.index,
+                                  onSelectedIndexChange: (i) => _update(
+                                    s.copyWith(
+                                      connectionMode:
+                                          RemoteConnectionMode.values[i],
+                                    ),
+                                  ),
                                 ),
                                 const OsmiumCardDivider(),
                                 MiuixSwitchPreference(
