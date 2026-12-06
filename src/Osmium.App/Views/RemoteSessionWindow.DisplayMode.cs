@@ -8,8 +8,6 @@ using Windows.Foundation;
 namespace Osmium.App.Views;
 
 /// <summary>
-/// Picture placement for the remote surface (#9): keep the host aspect ratio,
-/// fill the window, or show one host pixel per output pixel.
 /// The native renderer owns the actual placement; this side mirrors the same
 /// maths so pointer coordinates stay aligned with what is on screen.
 /// </summary>
@@ -23,6 +21,9 @@ public sealed partial class RemoteSessionWindow
     private float _panStartX;
     private float _panStartY;
 
+    private bool HasPannableLayout =>
+        _displayMode is RemoteDisplayMode.Original or RemoteDisplayMode.Fill or RemoteDisplayMode.Expand;
+
     private RemoteDisplayMode InitialDisplayMode()
     {
         var mode = App.Engine.SettingsService.Settings.DisplayMode;
@@ -34,21 +35,16 @@ public sealed partial class RemoteSessionWindow
     {
         get
         {
-            if (_displayMode != RemoteDisplayMode.Original) return false;
-            int srcW = _latestStats.VideoWidth > 0 ? _latestStats.VideoWidth : _hostStatus.StreamWidth;
-            int srcH = _latestStats.VideoHeight > 0 ? _latestStats.VideoHeight : _hostStatus.StreamHeight;
-            if (srcW <= 0 || srcH <= 0) return false;
-            double scale = VideoInputSurface.XamlRoot?.RasterizationScale ?? 1.0;
-            if (scale <= 0) scale = 1.0;
-            return srcW / scale > VideoInputSurface.ActualWidth + 0.5 ||
-                   srcH / scale > VideoInputSurface.ActualHeight + 0.5;
+            if (!HasPannableLayout) return false;
+            Rect viewport = CurrentVideoViewportDip();
+            return viewport.Width > VideoInputSurface.ActualWidth + 0.5 ||
+                   viewport.Height > VideoInputSurface.ActualHeight + 0.5;
         }
     }
 
     /// <summary>
     /// Viewport of the picture inside a surface of [surfaceW] x [surfaceH].
-    /// [scale] converts host pixels to surface units and only matters for the
-    /// original-resolution mode (pass 1 when the surface is already in pixels).
+    /// Scale converts physical pixels to surface units. In Tile mode the rectangle is one tile.
     /// </summary>
     private Rect ComputeVideoViewportRect(double surfaceW, double surfaceH, int srcW, int srcH, double scale)
     {
@@ -57,36 +53,29 @@ public sealed partial class RemoteSessionWindow
         if (srcW <= 0 || srcH <= 0) return new Rect(0, 0, sw, sh);
         if (scale <= 0.0) scale = 1.0;
 
-        switch (_displayMode)
+        if (_displayMode == RemoteDisplayMode.Stretch) return new Rect(0, 0, sw, sh);
+        double sourceW = srcW / scale, sourceH = srcH / scale;
+        if (_displayMode == RemoteDisplayMode.Tile) return new Rect(0, 0, sourceW, sourceH);
+        double fit = Math.Min(sw / sourceW, sh / sourceH);
+        double zoom = _displayMode switch
         {
-            case RemoteDisplayMode.Stretch:
-                return new Rect(0, 0, sw, sh);
+            RemoteDisplayMode.Original => 1,
+            RemoteDisplayMode.Fill => Math.Max(sw / sourceW, sh / sourceH),
+            RemoteDisplayMode.Expand => Math.Max(1, fit),
+            _ => fit
+        };
+        double w = sourceW * zoom, h = sourceH * zoom;
+        return new Rect((sw - w - _viewPanX * Math.Max(0, w - sw)) * 0.5,
+            (sh - h - _viewPanY * Math.Max(0, h - sh)) * 0.5, w, h);
+    }
 
-            case RemoteDisplayMode.Original:
-            {
-                double w = srcW / scale;
-                double h = srcH / scale;
-                double overflowX = Math.Max(0.0, w - sw);
-                double overflowY = Math.Max(0.0, h - sh);
-                double x = (sw - w) * 0.5 - _viewPanX * overflowX * 0.5;
-                double y = (sh - h) * 0.5 - _viewPanY * overflowY * 0.5;
-                return new Rect(x, y, w, h);
-            }
-
-            default:
-            {
-                double srcAspect = (double)srcW / srcH;
-                double dstAspect = sw / sh;
-                if (srcAspect > dstAspect)
-                {
-                    double h = sw / srcAspect;
-                    return new Rect(0, (sh - h) * 0.5, sw, h);
-                }
-
-                double w = sh * srcAspect;
-                return new Rect((sw - w) * 0.5, 0, w, sh);
-            }
-        }
+    private (float X, float Y) MapToVideo(double x, double y, Rect viewport)
+    {
+        double u = (x - viewport.X) / Math.Max(1, viewport.Width);
+        double v = (y - viewport.Y) / Math.Max(1, viewport.Height);
+        return _displayMode == RemoteDisplayMode.Tile
+            ? ((float)(u - Math.Floor(u)), (float)(v - Math.Floor(v)))
+            : ((float)Math.Clamp(u, 0, 1), (float)Math.Clamp(v, 0, 1));
     }
 
     /// <summary>Viewport in DIP, matching what the renderer draws.</summary>
@@ -118,16 +107,14 @@ public sealed partial class RemoteSessionWindow
     {
         if (!Enum.IsDefined(mode)) mode = RemoteDisplayMode.Fit;
         _displayMode = mode;
-        if (mode != RemoteDisplayMode.Original)
-        {
-            _viewPanX = 0;
-            _viewPanY = 0;
-            _isPanningView = false;
-        }
+        _viewPanX = 0;
+        _viewPanY = 0;
+        _isPanningView = false;
 
         PushDisplayModeToNative();
         UpdateDisplayModeMenuChecks();
         UpdateCachedVideoSurfaceBounds();
+        UpdateSoftwareCursorVisual();
 
         if (persist)
         {
@@ -159,6 +146,9 @@ public sealed partial class RemoteSessionWindow
             AspectFitMenuItem.IsChecked = _displayMode == RemoteDisplayMode.Fit;
             AspectStretchMenuItem.IsChecked = _displayMode == RemoteDisplayMode.Stretch;
             AspectOriginalMenuItem.IsChecked = _displayMode == RemoteDisplayMode.Original;
+            AspectFillMenuItem.IsChecked = _displayMode == RemoteDisplayMode.Fill;
+            AspectExpandMenuItem.IsChecked = _displayMode == RemoteDisplayMode.Expand;
+            AspectTileMenuItem.IsChecked = _displayMode == RemoteDisplayMode.Tile;
         }
         finally
         {
@@ -172,6 +162,9 @@ public sealed partial class RemoteSessionWindow
         AspectFitMenuItem.Text = LocalizationService.GetString("Session_AspectFit");
         AspectStretchMenuItem.Text = LocalizationService.GetString("Session_AspectStretch");
         AspectOriginalMenuItem.Text = LocalizationService.GetString("Session_AspectOriginal");
+        AspectFillMenuItem.Text = LocalizationService.GetString("Session_AspectFill");
+        AspectExpandMenuItem.Text = LocalizationService.GetString("Session_AspectExpand");
+        AspectTileMenuItem.Text = LocalizationService.GetString("Session_AspectTile");
         UpdateDisplayModeMenuChecks();
     }
 
@@ -184,8 +177,9 @@ public sealed partial class RemoteSessionWindow
         if (!CanPanView) return false;
         int srcW = _latestStats.VideoWidth > 0 ? _latestStats.VideoWidth : _hostStatus.StreamWidth;
         int srcH = _latestStats.VideoHeight > 0 ? _latestStats.VideoHeight : _hostStatus.StreamHeight;
-        double overflowX = Math.Max(0.0, srcW / Math.Max(0.1, scale) - surfaceW);
-        double overflowY = Math.Max(0.0, srcH / Math.Max(0.1, scale) - surfaceH);
+        Rect viewport = ComputeVideoViewportRect(surfaceW, surfaceH, srcW, srcH, scale);
+        double overflowX = Math.Max(0.0, viewport.Width - surfaceW);
+        double overflowY = Math.Max(0.0, viewport.Height - surfaceH);
         if (overflowX <= 0.5 && overflowY <= 0.5) return false;
 
         if (overflowX > 0.5)
@@ -210,6 +204,7 @@ public sealed partial class RemoteSessionWindow
 
         PushDisplayModeToNative();
         UpdateCachedVideoSurfaceBounds();
+        UpdateSoftwareCursorVisual();
         return true;
     }
 

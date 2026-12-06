@@ -18,7 +18,6 @@ import 'community_relay_connection.dart';
 import 'host_capture_config.dart';
 import 'host_port_mapping.dart';
 import 'relay_packets.dart';
-import 'remote_chat_service.dart';
 import 'session_clipboard.dart';
 
 class ExtendedDisplaySessionInfo {
@@ -74,7 +73,6 @@ class HostSessionController extends ChangeNotifier {
     this._engine,
     this._platform,
     this._settings, {
-    this._chatService,
     this._persistCode,
     Future<(int, String)?> Function(String? stun, int port)? createTransport,
     Future<(int, String)?> Function()? createLocalTransport,
@@ -114,23 +112,32 @@ class HostSessionController extends ChangeNotifier {
       final ext = _extendedDisplays[sid];
       if (ext != null) {
         if (event.$2 == SignalingClient.peerOfflineReason &&
-            ext.relay == null) {
+            _isDirectRoute(ext.transport)) {
           return;
         }
         disconnectExtendedDisplay(sid, notifyPeer: false);
         return;
       }
-      if (_attempt?.request.sessionId == sid) {
+      final attempt = _attempt;
+      if (attempt?.request.sessionId == sid) {
+        if (event.$2 == SignalingClient.peerOfflineReason &&
+            _isDirectRoute(attempt?.transport)) {
+          return;
+        }
         _end(notifyPeer: false);
       }
     });
+  }
+
+  bool _isDirectRoute(Pointer<Void>? transport) {
+    final route = _engine.getTransportRoute(transport);
+    return route >= 1 && route <= 3;
   }
 
   final SignalingClient _signaling;
   final OsmiumEngine _engine;
   final PlatformBridge _platform;
   final OsmiumSettings Function() _settings;
-  final RemoteChatService? _chatService;
   final Future<(int, String)?> Function(String? stun, int port)
   _createTransportFn;
   final Future<(int, String)?> Function() _createLocalTransportFn;
@@ -545,6 +552,7 @@ class HostSessionController extends ChangeNotifier {
       return;
     }
     final settings = _settings();
+    final relayOnly = settings.relayOnly || request.relayOnly;
     final viewOnly = request.viewOnly || !settings.hostAllowInputControl;
     if (request.encrypted !=
         (request.encryptionRequired || settings.enableEncryption)) {
@@ -573,7 +581,6 @@ class HostSessionController extends ChangeNotifier {
     );
     Pointer<Void>? host;
     DerivedSessionMaterial? material;
-    Uint8List? chatAesKey;
     Timer? retry;
     StreamSubscription<RelayFallbackEvent>? relaySub;
     Future<bool>? audioSetup;
@@ -668,6 +675,7 @@ class HostSessionController extends ChangeNotifier {
         'boundAuth': true,
         'enableEncryption': request.encrypted,
         'webrtcSupported': false,
+        'relayOnly': relayOnly,
       })) {
         return;
       }
@@ -691,17 +699,17 @@ class HostSessionController extends ChangeNotifier {
 
       _engine.setNatPunchConservative(settings.conservativeNatPunch);
       final (stunHost, stunPort) = _signaling.stunEndpoint(
-        relayOnly: settings.relayOnly,
+        relayOnly: relayOnly,
         portOverride: settings.stunPortOverride,
       );
       final effectiveStunHost =
-          (!settings.relayOnly &&
+          (!relayOnly &&
               settings.stunPortOverride <= 0 &&
               request.stunHost.isNotEmpty)
           ? request.stunHost
           : stunHost;
       final effectiveStunPort =
-          (!settings.relayOnly &&
+          (!relayOnly &&
               settings.stunPortOverride <= 0 &&
               request.stunPort > 0)
           ? request.stunPort
@@ -709,7 +717,7 @@ class HostSessionController extends ChangeNotifier {
       Future<(int, String)?> claimHostTransport() async {
         final probe = _createTransportFn(effectiveStunHost, effectiveStunPort);
         try {
-          final res = settings.relayOnly
+          final res = relayOnly
               ? await probe
               : await probe.timeout(const Duration(milliseconds: 3500));
           if (res != null) return res;
@@ -723,7 +731,7 @@ class HostSessionController extends ChangeNotifier {
           );
         }
         if (!attempt.active) return null;
-        if (!settings.relayOnly) {
+        if (!relayOnly) {
           final local = await _createLocalTransportFn();
           if (local != null) return local;
         }
@@ -772,7 +780,6 @@ class HostSessionController extends ChangeNotifier {
           }
         }
       }
-      chatAesKey = _engine.deriveChatKey(material.aesKey32);
       material.aesKey32.fillRange(0, 32, 0);
       if (!attempt.active) return;
 
@@ -795,8 +802,8 @@ class HostSessionController extends ChangeNotifier {
       void publishCandidates() {
         _signaling.sendBridgeCandidates(
           sessionId: sid,
-          candidatesJson: settings.relayOnly ? '[]' : candidates,
-          audioCandidatesJson: settings.relayOnly ? '[]' : audioCandidates,
+          candidatesJson: relayOnly ? '[]' : candidates,
+          audioCandidatesJson: relayOnly ? '[]' : audioCandidates,
           independentAudio: attempt.audioTransport != null,
         );
       }
@@ -806,8 +813,8 @@ class HostSessionController extends ChangeNotifier {
       if (!_signaling.sendConnectAuthVerified(
         sessionId: sid,
         targetClientDeviceId: request.clientId,
-        candidatesJson: settings.relayOnly ? '[]' : candidates,
-        audioCandidatesJson: settings.relayOnly ? '[]' : audioCandidates,
+        candidatesJson: relayOnly ? '[]' : candidates,
+        audioCandidatesJson: relayOnly ? '[]' : audioCandidates,
         independentAudio: attempt.audioTransport != null,
       )) {
         return;
@@ -837,12 +844,12 @@ class HostSessionController extends ChangeNotifier {
           audioTransport,
           audioToken,
           route,
-          settings.relayOnly,
+          relayOnly,
           audioFallback,
         );
       }
       final direct =
-          !settings.relayOnly &&
+          !relayOnly &&
           route.candidatesJson != '[]' &&
           route.candidatesJson.isNotEmpty;
       Future<bool> tryDirectVideo() async {
@@ -894,18 +901,17 @@ class HostSessionController extends ChangeNotifier {
                 token,
                 attempt,
               );
-        if (connected && attempt.active) {
-          _engine.configureTransportP2pUpgrade(
-            transport: transport,
-            enabled: !settings.relayOnly,
-            stunHost: settings.relayOnly ? null : effectiveStunHost,
-            stunPort: settings.relayOnly ? 0 : effectiveStunPort,
-            initialDelayMs: 1000,
-            intervalMs: 15000,
-          );
-        }
         return connected;
       }
+
+      _engine.configureTransportP2pUpgrade(
+        transport: transport,
+        enabled: !relayOnly,
+        stunHost: relayOnly ? null : effectiveStunHost,
+        stunPort: relayOnly ? 0 : effectiveStunPort,
+        initialDelayMs: 1000,
+        intervalMs: 15000,
+      );
 
       final punched = await tryDirectVideo();
       if (!attempt.active) return;
@@ -971,37 +977,6 @@ class HostSessionController extends ChangeNotifier {
       }
       tunnelReady = true;
       final handle = host;
-      if (_chatService != null && chatAesKey != null) {
-        final chatToken = RemoteChatProtocol.deriveChatSessionToken(token);
-        final chatStunHost = route.stunHost.isNotEmpty
-            ? route.stunHost
-            : (effectiveStunHost ?? _signaling.advertisedStunHost);
-        final chatStunPort = route.stunPort > 0
-            ? route.stunPort
-            : (effectiveStunPort > 0
-                  ? effectiveStunPort
-                  : _signaling.advertisedStunPort);
-        final peerDisplayName = request.clientName.trim().isNotEmpty
-            ? request.clientName.trim()
-            : request.clientId;
-        _chatService.setContext(
-          RemoteChatContext(
-            sessionId: sid,
-            peerDeviceId: request.clientId,
-            peerName: peerDisplayName,
-            isLocalHost: true,
-            chatSupported: route.chatSupported,
-            samePublicNetwork: route.samePublicNetwork,
-            stunHost: chatStunHost,
-            stunPort: chatStunPort,
-            chatSessionToken16: chatToken,
-            chatAesKey32: chatAesKey,
-          ),
-        );
-        chatToken.fillRange(0, chatToken.length, 0);
-        chatAesKey.fillRange(0, chatAesKey.length, 0);
-        chatAesKey = null;
-      }
       if (audioSetup != null && audioTransport != null) {
         audioSetup = audioSetup.then((connected) {
           if (connected && attempt.active) {
@@ -1147,9 +1122,6 @@ class HostSessionController extends ChangeNotifier {
         }
       }
     } finally {
-      chatAesKey?.fillRange(0, chatAesKey.length, 0);
-      chatAesKey = null;
-      _chatService?.clearContextForSession(sid);
       if (attempt.active) {
         if (authenticated) _signalEnd(request, failed: !attempt.streaming);
         attempt.cancelled.complete();
@@ -1588,18 +1560,17 @@ class HostSessionController extends ChangeNotifier {
                 token,
                 rt,
               );
-        if (connected && rt.active) {
-          _engine.configureTransportP2pUpgrade(
-            transport: transport,
-            enabled: !relayOnly,
-            stunHost: relayOnly ? null : effectiveStunHost,
-            stunPort: relayOnly ? 0 : effectiveStunPort,
-            initialDelayMs: 1000,
-            intervalMs: 15000,
-          );
-        }
         return connected;
       }
+
+      _engine.configureTransportP2pUpgrade(
+        transport: transport,
+        enabled: !relayOnly,
+        stunHost: relayOnly ? null : effectiveStunHost,
+        stunPort: relayOnly ? 0 : effectiveStunPort,
+        initialDelayMs: 1000,
+        intervalMs: 15000,
+      );
 
       final punched = await tryDirectVideo();
       if (!rt.active) return;
@@ -1798,10 +1769,6 @@ class HostSessionController extends ChangeNotifier {
     _disposed = true;
     _enabled = false;
     if (Platform.isLinux) unawaited(_platform.releaseHostPermissions());
-    final activeSid = _attempt?.request.sessionId;
-    if (activeSid != null) {
-      _chatService?.clearContextForSession(activeSid);
-    }
     _signaling.setAllowRemote(false);
     disconnectAllExtendedDisplays(notifyPeers: true);
     _end();

@@ -1,4 +1,5 @@
 #include "ClientAudioPlayer.h"
+#include "AudioPlayoutPolicy.h"
 
 #include <algorithm>
 #include <chrono>
@@ -9,11 +10,9 @@ namespace osmium
 {
     namespace
     {
-        constexpr size_t kMaxJitterSlots = 24;
         constexpr int kDefaultSampleRate = 48000;
         constexpr int kDefaultChannels = 2;
         constexpr int kDefaultFrameSamples = 960;
-        constexpr int64_t kWasapiDacLatencyUs = 15000;
         constexpr int kFadeInSamples = 240;
 
         inline int32_t SeqDiff(uint32_t a, uint32_t b)
@@ -67,6 +66,13 @@ namespace osmium
 
         SDL_ResumeAudioStreamDevice(m_AudioStream);
         SDL_SetAudioStreamFrequencyRatio(m_AudioStream, 1.0f);
+        SDL_AudioSpec deviceSpec{};
+        int deviceFrames = 0;
+        if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(m_AudioStream), &deviceSpec, &deviceFrames) &&
+            deviceSpec.freq > 0 && deviceFrames > 0)
+        {
+            m_DeviceLatencyUs = std::clamp<int64_t>(deviceFrames * 1'000'000LL / deviceSpec.freq, 4'000, 100'000);
+        }
         m_SampleRate = kDefaultSampleRate;
         m_Channels = kDefaultChannels;
         m_PendingClear.store(false, std::memory_order_relaxed);
@@ -84,6 +90,7 @@ namespace osmium
             m_EmptyBridgePlc = 0;
             m_NeedFadeIn = true;
             m_HasLastArrival = false;
+            m_LastCaptureUs = 0;
             m_JitterUs = 6000.0;
             m_PeakExcursionUs = 10000.0;
             m_AdaptiveMinQueuedUs.store(36000, std::memory_order_relaxed);
@@ -102,7 +109,6 @@ namespace osmium
             m_VideoPipelineUs = 25000;
             m_LastVideoRenderUs = 0;
             m_CurrentFreqRatio = 1.0f;
-            m_HighErrorStreak = 0;
         }
 
         m_StopFlag.store(false, std::memory_order_release);
@@ -179,16 +185,8 @@ namespace osmium
         const int64_t sampleOffset = static_cast<int64_t>(clientRenderTimeUs) - static_cast<int64_t>(hostCaptureTimeUs);
 
         std::lock_guard<std::mutex> sl(m_SyncMutex);
-        if (!m_HasVideoOffset || std::llabs(sampleOffset - m_VideoPresentOffsetUs) > 400000LL)
-        {
-            m_VideoPresentOffsetUs = sampleOffset;
-            m_HasVideoOffset = true;
-        }
-        else
-        {
-            m_VideoPresentOffsetUs = static_cast<int64_t>(
-                static_cast<double>(m_VideoPresentOffsetUs) * 0.92 + static_cast<double>(sampleOffset) * 0.08);
-        }
+        m_VideoPresentOffsetUs = audio::TrackVideoOffset(m_VideoPresentOffsetUs, sampleOffset, m_HasVideoOffset);
+        m_HasVideoOffset = true;
         m_LastVideoRenderUs = clientRenderTimeUs;
         if (m_HasClockOffset)
         {
@@ -255,14 +253,21 @@ namespace osmium
         if (m_Muted.load(std::memory_order_acquire)) return;
 
         const uint64_t nowUs = NowMicros();
+        {
+            std::lock_guard<std::mutex> sl(m_SyncMutex);
+            if (audio::Expired(captureTimeUs, nowUs, m_LastVideoRenderUs, m_VideoPresentOffsetUs,
+                m_AdaptiveMinQueuedUs.load(std::memory_order_relaxed))) return;
+        }
         const int sr = sampleRate > 0 ? sampleRate : kDefaultSampleRate;
         const int ch = (channels == 1 || channels == 2) ? channels : kDefaultChannels;
         const int sc = sampleCount > 0 ? sampleCount : kDefaultFrameSamples;
 
         {
             std::lock_guard<std::mutex> ql(m_QueueMutex);
-
-
+            const bool isStreamStart = (flags & proto::kAudioFlagStreamStart) != 0;
+            if (m_HasExpectedSeq && SeqDiff(sequence, m_ExpectedSeq) < 0 &&
+                (!isStreamStart || captureTimeUs <= m_LastCaptureUs)) return;
+            if (m_JitterMap.find(sequence) != m_JitterMap.end()) return;
             if (m_HasLastArrival && captureTimeUs > m_LastCaptureUs && (flags & proto::kAudioFlagStreamStart) == 0)
             {
                 const int64_t dArrival = static_cast<int64_t>(nowUs - m_LastArrivalUs);
@@ -274,19 +279,19 @@ namespace osmium
                     m_JitterUs += (std::min(err, 150000.0) - m_JitterUs) / 16.0;
                     if (lateUs > 0)
                     {
-                        const double clampedLate = std::min(static_cast<double>(lateUs), 160000.0);
+                        const double clampedLate = std::min(static_cast<double>(lateUs), 90000.0);
                         if (clampedLate > m_PeakExcursionUs)
                         {
                             m_PeakExcursionUs = m_PeakExcursionUs * 0.35 + clampedLate * 0.65;
                         }
                         else
                         {
-                            m_PeakExcursionUs *= 0.9985;
+                            m_PeakExcursionUs *= 0.985;
                         }
                     }
                     else
                     {
-                        m_PeakExcursionUs *= 0.9985;
+                        m_PeakExcursionUs *= 0.985;
                     }
                     m_AdaptiveMinQueuedUs.store(
                         static_cast<int64_t>(ComputeMinSafeQueuedMsLocked()) * 1000LL,
@@ -296,24 +301,21 @@ namespace osmium
                         std::memory_order_relaxed);
                 }
             }
-            m_HasLastArrival = true;
-            m_LastArrivalUs = nowUs;
-            m_LastCaptureUs = captureTimeUs;
-
-            const bool isStreamStart = (flags & proto::kAudioFlagStreamStart) != 0;
+            if (captureTimeUs > m_LastCaptureUs)
+            {
+                m_HasLastArrival = true;
+                m_LastArrivalUs = nowUs;
+                m_LastCaptureUs = captureTimeUs;
+            }
 
             if (isStreamStart)
             {
-                if (!m_HasExpectedSeq || SeqDiff(sequence, m_ExpectedSeq) >= 0)
-                {
-                    m_JitterMap.clear();
-                    m_ExpectedSeq = sequence;
-                    m_HasExpectedSeq = true;
-                    m_Priming = true;
-                    m_FirstArrivalUs = nowUs;
-                    m_ConsecutivePlc = 0;
-                    m_NeedFadeIn = true;
-                }
+                m_JitterMap.clear();
+                m_ExpectedSeq = sequence;
+                m_HasExpectedSeq = true;
+                m_Priming = true;
+                m_FirstArrivalUs = nowUs;
+                m_PendingClear.store(true, std::memory_order_release);
             }
             else if (!m_HasExpectedSeq)
             {
@@ -321,21 +323,6 @@ namespace osmium
                 m_HasExpectedSeq = true;
                 m_Priming = true;
                 m_FirstArrivalUs = nowUs;
-            }
-            else if (SeqDiff(sequence, m_ExpectedSeq) < -4)
-            {
-                if (SeqDiff(sequence, m_ExpectedSeq) < -200)
-                {
-                    m_JitterMap.clear();
-                    m_ExpectedSeq = sequence;
-                    m_Priming = true;
-                    m_FirstArrivalUs = nowUs;
-                    m_NeedFadeIn = true;
-                }
-                else
-                {
-                    return;
-                }
             }
 
 
@@ -346,7 +333,8 @@ namespace osmium
                 {
                     JitterSlot prevSlot;
                     prevSlot.sequence = prevSeq;
-                    prevSlot.captureTimeUs = (captureTimeUs > 20000ULL) ? (captureTimeUs - 20000ULL) : captureTimeUs;
+                    const auto durationUs = audio::FrameDurationUs(sc, sr);
+                    prevSlot.captureTimeUs = captureTimeUs > durationUs ? captureTimeUs - durationUs : captureTimeUs;
                     prevSlot.arrivalUs = nowUs;
                     prevSlot.sampleRate = sr;
                     prevSlot.channels = ch;
@@ -373,11 +361,9 @@ namespace osmium
             }
 
 
-            while (m_JitterMap.size() > kMaxJitterSlots)
+            if (audio::TrimBacklog(m_JitterMap, m_LastCaptureUs, ComputeMinSafeQueuedMsLocked(), m_ExpectedSeq))
             {
-                auto it = m_JitterMap.begin();
-                m_ExpectedSeq = it->first + 1;
-                m_JitterMap.erase(it);
+                m_PendingClear.store(true, std::memory_order_release);
             }
         }
         m_QueueCv.notify_one();
@@ -413,138 +399,50 @@ namespace osmium
 
     int ClientAudioPlayer::ComputeMinSafeQueuedMsLocked() const
     {
-        const double jitterMs = m_JitterUs / 1000.0;
-        const double peakMs = m_PeakExcursionUs / 1000.0;
-        return std::clamp(
-            static_cast<int>(std::ceil(std::max(jitterMs * 3.0 + 20.0, peakMs * 0.85 + 22.0))),
-            36,
-            110);
+        return audio::TargetBufferMs(m_JitterUs, m_PeakExcursionUs);
     }
 
     int ClientAudioPlayer::ComputeTargetPrimeMsLocked() const
     {
-        return std::clamp(ComputeMinSafeQueuedMsLocked() + 8, 40, 115);
+        return ComputeMinSafeQueuedMsLocked();
     }
 
     int ClientAudioPlayer::ComputeMaxFeedQueuedMsLocked() const
     {
-        return std::max(90, ComputeMinSafeQueuedMsLocked() + 50);
+        return ComputeMinSafeQueuedMsLocked() + 20;
+    }
+
+    int ClientAudioPlayer::QueuedAudioMs(int bytes) const
+    {
+        return static_cast<int>(std::max(0, bytes) * 1'000LL / (m_SampleRate * m_Channels * sizeof(float)));
     }
 
     void ClientAudioPlayer::UpdateAvSyncRatio(uint64_t audioCaptureTimeUs, int queuedBytes)
     {
-        if (!m_AudioStream || audioCaptureTimeUs == 0) return;
-
-        const uint64_t nowUs = NowMicros();
-        const int64_t queuedAudioUs =
-            (static_cast<int64_t>(queuedBytes) * 1000000LL) / (kDefaultSampleRate * kDefaultChannels * static_cast<
-                int64_t>(sizeof(float)));
-        const int64_t minSafeUs = std::clamp<int64_t>(
-            m_AdaptiveMinQueuedUs.load(std::memory_order_relaxed), 36000LL, 110000LL);
-        const int64_t targetQueuedUs = minSafeUs + 15000LL;
-
+        if (!m_AudioStream) return;
+        const auto nowUs = NowMicros();
+        const int64_t bufferedUs = QueuedAudioMs(queuedBytes) * 1000LL;
         int64_t targetOffsetUs = 0;
         bool haveSyncRef = false;
         {
             std::lock_guard<std::mutex> sl(m_SyncMutex);
-            const bool videoRecent = m_HasVideoOffset && (nowUs - m_LastVideoRenderUs) < 2500000ULL;
-            if (videoRecent)
+            if (audioCaptureTimeUs && m_HasVideoOffset && nowUs - m_LastVideoRenderUs < 2'500'000)
             {
                 targetOffsetUs = m_VideoPresentOffsetUs;
                 haveSyncRef = true;
             }
-            else if (m_HasClockOffset)
+            else if (audioCaptureTimeUs && m_HasClockOffset && m_HasVideoOffset)
             {
                 targetOffsetUs = m_ClockOffsetUs + m_VideoPipelineUs;
                 haveSyncRef = true;
             }
         }
-
-        float desiredRatio = 1.0f;
-        if (queuedAudioUs < minSafeUs)
-        {
-            m_HighErrorStreak = 0;
-            const int64_t deficitUs = minSafeUs - queuedAudioUs;
-            desiredRatio = std::clamp(1.0f - static_cast<float>(deficitUs) / 3000000.0f, 0.988f, 0.997f);
-        }
-        else if (haveSyncRef)
-        {
-            const int64_t actualPlayLocalUs = static_cast<int64_t>(nowUs) + queuedAudioUs + kWasapiDacLatencyUs;
-            const int64_t targetPlayLocalUs = static_cast<int64_t>(audioCaptureTimeUs) + targetOffsetUs;
-            const int64_t avErrorUs = actualPlayLocalUs - targetPlayLocalUs;
-
-            if (avErrorUs > 0)
-            {
-                const int64_t excessQueuedUs = queuedAudioUs - minSafeUs;
-                const int64_t effectiveCatchupUs = std::min(avErrorUs, excessQueuedUs);
-                if (effectiveCatchupUs <= 15000LL)
-                {
-                    m_HighErrorStreak = 0;
-                    desiredRatio = 1.0f;
-                }
-                else if (queuedAudioUs <= targetQueuedUs + 120000LL)
-                {
-                    m_HighErrorStreak = 0;
-                    desiredRatio = std::clamp(
-                        1.0f + static_cast<float>(effectiveCatchupUs - 15000LL) / 4000000.0f,
-                        1.0f,
-                        1.012f);
-                }
-                else
-                {
-                    desiredRatio = std::clamp(
-                        1.0f + static_cast<float>(effectiveCatchupUs) / 3000000.0f,
-                        1.005f,
-                        1.022f);
-                    if (queuedAudioUs > 300000LL)
-                    {
-                        if (++m_HighErrorStreak >= 8)
-                        {
-                            m_HighErrorStreak = 0;
-                            SDL_ClearAudioStream(m_AudioStream);
-                            m_NeedFadeIn = true;
-                            desiredRatio = 1.0f;
-                        }
-                    }
-                    else
-                    {
-                        m_HighErrorStreak = 0;
-                    }
-                }
-            }
-            else
-            {
-                m_HighErrorStreak = 0;
-                const int64_t earlyUs = -avErrorUs;
-                if (earlyUs <= 15000LL || queuedAudioUs >= 240000LL)
-                {
-                    desiredRatio = 1.0f;
-                }
-                else
-                {
-                    desiredRatio = std::clamp(
-                        1.0f - static_cast<float>(earlyUs - 15000LL) / 4000000.0f,
-                        0.988f,
-                        1.0f);
-                }
-            }
-        }
-        else
-        {
-            m_HighErrorStreak = 0;
-            const int64_t bufErrUs = queuedAudioUs - targetQueuedUs;
-            if (std::llabs(bufErrUs) > 15000LL)
-            {
-                desiredRatio = std::clamp(1.0f + static_cast<float>(bufErrUs) / 4000000.0f, 0.990f, 1.010f);
-            }
-        }
-
-        float smoothed = m_CurrentFreqRatio * 0.84f + desiredRatio * 0.16f;
-        if (std::fabs(smoothed - 1.0f) < 0.0006f && std::fabs(desiredRatio - 1.0f) < 1e-6f)
-        {
-            smoothed = 1.0f;
-        }
-        if (std::fabs(smoothed - m_CurrentFreqRatio) >= 0.0004f || (smoothed == 1.0f && m_CurrentFreqRatio != 1.0f))
+        const int64_t mismatchUs = static_cast<int64_t>(nowUs) + bufferedUs + m_DeviceLatencyUs -
+            static_cast<int64_t>(audioCaptureTimeUs) - targetOffsetUs;
+        const auto targetUs = m_AdaptiveMinQueuedUs.load(std::memory_order_relaxed);
+        const float rate = static_cast<float>(audio::PlaybackRate(bufferedUs, targetUs, haveSyncRef, mismatchUs));
+        const float smoothed = m_CurrentFreqRatio + (rate - m_CurrentFreqRatio) * 0.20f;
+        if (std::fabs(smoothed - m_CurrentFreqRatio) >= 0.0004f)
         {
             m_CurrentFreqRatio = smoothed;
             SDL_SetAudioStreamFrequencyRatio(m_AudioStream, m_CurrentFreqRatio);
@@ -578,9 +476,19 @@ namespace osmium
             m_PcmBuf.resize(static_cast<size_t>(maxSamples) * m_Channels);
         }
 
-        const int bytesPerSec = kDefaultSampleRate * kDefaultChannels * static_cast<int>(sizeof(float));
         int queued = SDL_GetAudioStreamQueued(m_AudioStream);
-        if (queued > (bytesPerSec * 360) / 1000)
+        const auto nowUs = NowMicros();
+        const auto targetUs = m_AdaptiveMinQueuedUs.load(std::memory_order_relaxed);
+        const auto bufferedUs = QueuedAudioMs(queued) * 1000ULL;
+        bool discard = false;
+        bool trim = false;
+        {
+            std::lock_guard<std::mutex> sl(m_SyncMutex);
+            discard = audio::Expired(slot.captureTimeUs, nowUs, m_LastVideoRenderUs, m_VideoPresentOffsetUs, targetUs);
+            trim = !discard && bufferedUs > 20'000 &&
+                audio::Expired(slot.captureTimeUs, nowUs + bufferedUs, m_LastVideoRenderUs, m_VideoPresentOffsetUs, targetUs);
+        }
+        if (trim || bufferedUs > static_cast<uint64_t>(audio::BacklogWindowMs(static_cast<int>(targetUs / 1000))) * 1000)
         {
             SDL_ClearAudioStream(m_AudioStream);
             m_NeedFadeIn = true;
@@ -597,6 +505,11 @@ namespace osmium
             maxSamples,
             0);
         if (decoded <= 0 || m_Muted.load(std::memory_order_acquire)) return;
+        if (discard)
+        {
+            m_NeedFadeIn = true;
+            return;
+        }
 
         if (m_NeedFadeIn || (slot.flags & proto::kAudioFlagStreamStart) != 0)
         {
@@ -612,9 +525,9 @@ namespace osmium
             decoded * m_Channels * static_cast<int>(sizeof(float)));
 
         m_ConsecutivePlc = 0;
-        const int newQueued = queued + decoded * kDefaultChannels * static_cast<int>(sizeof(float));
+        const int newQueued = queued + decoded * m_Channels * static_cast<int>(sizeof(float));
         m_TelemetryBufferMs.store(
-            static_cast<uint16_t>(std::clamp((newQueued * 1000) / bytesPerSec, 0, 500)),
+            static_cast<uint16_t>(std::clamp(QueuedAudioMs(newQueued), 0, 500)),
             std::memory_order_relaxed);
     }
 
@@ -627,7 +540,7 @@ namespace osmium
             return;
         }
 
-        const int plcSamples = kDefaultFrameSamples;
+        const int plcSamples = m_SampleRate / 50;
         if (static_cast<int>(m_PcmBuf.size()) < plcSamples * m_Channels)
         {
             m_PcmBuf.resize(static_cast<size_t>(plcSamples) * m_Channels);
@@ -664,7 +577,6 @@ namespace osmium
     void ClientAudioPlayer::WorkerLoop()
     {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-        constexpr int kBytesPerMs = (kDefaultSampleRate * kDefaultChannels * static_cast<int>(sizeof(float))) / 1000;
 
         while (!m_StopFlag.load(std::memory_order_acquire))
         {
@@ -677,6 +589,8 @@ namespace osmium
                 }
                 m_CurrentFreqRatio = 1.0f;
                 m_NeedFadeIn = true;
+                m_ConsecutivePlc = 0;
+                if (m_Opus) opus_decoder_ctl(m_Opus, OPUS_RESET_STATE);
             }
 
             JitterSlot toDecode;
@@ -685,7 +599,7 @@ namespace osmium
 
             {
                 std::unique_lock<std::mutex> ql(m_QueueMutex);
-                auto canProcessNowLocked = [this, kBytesPerMs]() -> bool
+                auto canProcessNowLocked = [this]() -> bool
                 {
                     if (m_StopFlag.load(std::memory_order_acquire) ||
                         m_PendingClear.load(std::memory_order_acquire))
@@ -705,8 +619,7 @@ namespace osmium
                     if (m_JitterMap.find(m_ExpectedSeq) != m_JitterMap.end())
                     {
                         const int qBytes = m_AudioStream ? SDL_GetAudioStreamQueued(m_AudioStream) : 0;
-                        const int qMs = qBytes / kBytesPerMs;
-                        return (qMs <= ComputeMaxFeedQueuedMsLocked()) || (m_JitterMap.size() > 4);
+                        return QueuedAudioMs(qBytes) < ComputeMaxFeedQueuedMsLocked();
                     }
                     if (!m_JitterMap.empty())
                     {
@@ -734,7 +647,7 @@ namespace osmium
                 const uint64_t nowUs = NowMicros();
                 const uint64_t nowMs = nowUs / 1000ULL;
                 const int sdlQueuedBytes = m_AudioStream ? SDL_GetAudioStreamQueued(m_AudioStream) : 0;
-                const int sdlQueuedMs = sdlQueuedBytes / kBytesPerMs;
+                const int sdlQueuedMs = QueuedAudioMs(sdlQueuedBytes);
                 m_TelemetryBufferMs.store(
                     static_cast<uint16_t>(std::clamp(sdlQueuedMs + static_cast<int>(m_JitterMap.size()) * 20, 0, 500)),
                     std::memory_order_relaxed);
@@ -789,7 +702,7 @@ namespace osmium
                 auto exactIt = m_JitterMap.find(m_ExpectedSeq);
                 if (exactIt != m_JitterMap.end())
                 {
-                    if (sdlQueuedMs <= maxFeedQueuedMs || m_JitterMap.size() > 4)
+                    if (sdlQueuedMs < maxFeedQueuedMs)
                     {
                         toDecode = std::move(exactIt->second);
                         m_JitterMap.erase(exactIt);
@@ -846,12 +759,15 @@ namespace osmium
                         m_EmptyBridgePlc = 0;
                         m_NeedFadeIn = true;
                     }
-                    else if (sdlQueuedMs < 12 &&
-                        m_EmptyBridgePlc < 2 &&
+                    else if (sdlQueuedMs < 14 &&
+                        m_EmptyBridgePlc < 3 &&
                         m_LastFramePopUs > 0 &&
-                        (nowUs - m_LastFramePopUs) >= 34000ULL)
+                        (nowUs - m_LastFramePopUs) >= audio::kFrameUs)
                     {
                         m_EmptyBridgePlc++;
+                        m_ExpectedSeq++;
+                        m_StatsExpected++;
+                        m_StatsLost++;
                         m_LastFramePopUs = nowUs;
                         doPlc = true;
                     }

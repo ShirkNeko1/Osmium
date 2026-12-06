@@ -594,17 +594,18 @@ public sealed partial class P2PCoordinator : IDisposable
                     }
 
                     transportRoute = 4;
-                    bool allowUpgrade = GetEffectiveRelayAutoUpgrade(relayOnly);
-                    var (upgStunHost, upgStunPort) = allowUpgrade ? GetStunEndpoint() : (null, (ushort)0);
-                    NativeMethods.Osmium_ConfigureTransportP2pUpgrade(
-                        transport,
-                        allowUpgrade ? 1 : 0,
-                        upgStunHost,
-                        upgStunPort,
-                        GetEffectiveRelayUpgradeInitialDelayMs(),
-                        GetEffectiveRelayUpgradeIntervalMs());
                     return true;
                 }
+
+                bool allowUpgrade = GetEffectiveRelayAutoUpgrade(relayOnly);
+                var (upgStunHost, upgStunPort) = allowUpgrade ? GetStunEndpoint() : (null, (ushort)0);
+                NativeMethods.Osmium_ConfigureTransportP2pUpgrade(
+                    transport,
+                    allowUpgrade ? 1 : 0,
+                    upgStunHost,
+                    upgStunPort,
+                    GetEffectiveRelayUpgradeInitialDelayMs(),
+                    GetEffectiveRelayUpgradeIntervalMs());
 
                 if (!await TryDirectVideoAsync() && !await SwitchToRelayAsync())
                 {

@@ -341,8 +341,7 @@ public sealed partial class RemoteSessionWindow : Window
             _fullscreenBarHideTimer.Stop();
             if (_isFullscreen && !_pointerInTopBar && _openFlyoutCount == 0)
             {
-                AppTitleBar.Visibility = Visibility.Collapsed;
-                UpdateTitleBarPassthroughRegions();
+                CollapseFullscreenBar();
             }
         };
 
@@ -571,6 +570,16 @@ public sealed partial class RemoteSessionWindow : Window
 
             MenuSubDisplay.Text = LocalizationService.GetString("Session_MenuDisplay");
             ApplyDisplayModeLocalization();
+            ApplyHostDisplaySettingsLocalization();
+            FullscreenBarCornerMenu.Text = LocalizationService.GetString("Session_FullscreenBarCorner");
+            FullscreenBarLeftItem.Text = LocalizationService.GetString("Session_FullscreenBarLeft");
+            FullscreenBarRightItem.Text = LocalizationService.GetString("Session_FullscreenBarRight");
+            string showBar = LocalizationService.GetString("Session_FullscreenBarShow");
+            string hideBar = LocalizationService.GetString("Session_FullscreenBarHide");
+            ToolTipService.SetToolTip(FullscreenBarRevealButton, showBar);
+            ToolTipService.SetToolTip(FullscreenBarCollapseButton, hideBar);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FullscreenBarRevealButton, showBar);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FullscreenBarCollapseButton, hideBar);
             ApplyOutputVolumeLocalization();
             MenuSubQuality.Text = LocalizationService.GetString("Session_MenuQuality");
             MenuSubResolution.Text = LocalizationService.GetString("Session_MenuResolution");
@@ -620,7 +629,6 @@ public sealed partial class RemoteSessionWindow : Window
 
             FullscreenMenuItem.Text =
                 LocalizationService.GetString(_isFullscreen ? "Session_FullscreenExit" : "Session_FullscreenEnter");
-            SyncRemoteChatMenuItem();
             DisconnectMenuItem.Text = LocalizationService.GetString("Session_DisconnectBtn");
 
             PopulateFpsMenu();
@@ -839,6 +847,11 @@ public sealed partial class RemoteSessionWindow : Window
         {
             var dto = JsonSerializer.Deserialize<HostSessionStatusDto>(json);
             if (dto == null) return;
+            if (dto.SystemDisplay is { } systemDisplay)
+            {
+                UpdateHostDisplaySettings(systemDisplay);
+                return;
+            }
 
             bool nativeSizeChanged = dto.NativeWidth != _hostStatus.NativeWidth ||
                                      dto.NativeHeight != _hostStatus.NativeHeight;
@@ -860,6 +873,7 @@ public sealed partial class RemoteSessionWindow : Window
             }
 
             _hostStatus = dto;
+            SyncHostDisplaySettingsMenu();
             if (_fpsPreference is OsmiumSettings.FollowHostFps or OsmiumSettings.LocalDisplayFps)
                 UpdateEffectiveFps();
             UpdateSoftwareCursorVisual();
@@ -939,6 +953,8 @@ public sealed partial class RemoteSessionWindow : Window
                     "DRIVER_UNINSTALL_FAILED" => "Session_NoticeDriverUninstallFailed",
                     "DRIVER_MGMT_DISABLED" => "Session_NoticeDriverMgmtDisabled",
                     "DRIVER_MGMT_DENIED" => "Session_NoticeDriverMgmtDenied",
+                    "DISPLAY_SETTING_UPDATED" => "Session_HostDisplayUpdated",
+                    "DISPLAY_SETTING_FAILED" => "Session_HostDisplayFailed",
                     _ => null
                 };
                 if (!string.IsNullOrEmpty(noticeKey)) ShowTopToast(LocalizationService.GetString(noticeKey));

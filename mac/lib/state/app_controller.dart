@@ -16,7 +16,6 @@ import '../services/engine/platform_bridge.dart';
 import '../services/network/wake_on_lan_service.dart';
 import '../services/session/host_account_actions.dart';
 import '../services/session/host_session_controller.dart';
-import '../services/session/remote_chat_service.dart';
 import '../services/signaling/signaling_client.dart';
 import '../services/storage/device_wallpaper_store.dart';
 import '../services/storage/secure_storage_service.dart';
@@ -80,19 +79,12 @@ class AppController extends ChangeNotifier {
   final SecureStorageService secureStorage;
   final PlatformBridge platformBridge;
   final OsmiumEngine engine;
-  late final RemoteChatService remoteChat = RemoteChatService(
-    engine: engine,
-    signaling: signaling,
-    initialEnabledLocally: _settings.enableRemoteChat,
-    isConservativeNatPunch: () => _settings.conservativeNatPunch,
-  );
   late final HostSessionController host = HostSessionController(
     signaling,
     engine,
     platformBridge,
     () => _settings,
     persistCode: secureStorage.saveTemporaryCode,
-    chatService: remoteChat,
   );
 
   late final _hostAccountActions = HostAccountActions(
@@ -271,7 +263,6 @@ class AppController extends ChangeNotifier {
         signalingServerOverride: normalizedOverride,
       );
     }
-    remoteChat.setLocalEnabled(_settings.enableRemoteChat);
     accountService.setApiBaseUrl(
       SignalingClient.apiBaseUrlFromSignaling(_settings.signalingServerUrl),
     );
@@ -745,12 +736,7 @@ class AppController extends ChangeNotifier {
     final accountActionsChanged =
         _settings.hostAllowQuickLaunch != effective.hostAllowQuickLaunch ||
         _settings.hostAllowRemotePower != effective.hostAllowRemotePower;
-    final chatChanged =
-        _settings.enableRemoteChat != effective.enableRemoteChat;
     _settings = effective;
-    if (chatChanged) {
-      remoteChat.setLocalEnabled(effective.enableRemoteChat);
-    }
     if (serverChanged) {
       accountService.setApiBaseUrl(
         SignalingClient.apiBaseUrlFromSignaling(effective.signalingServerUrl),
@@ -1309,7 +1295,6 @@ class AppController extends ChangeNotifier {
     _acctSub?.cancel();
     _serverUnreachableCtrl.close();
     host.dispose();
-    remoteChat.dispose();
     super.dispose();
   }
 }

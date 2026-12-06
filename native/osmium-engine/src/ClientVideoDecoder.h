@@ -58,12 +58,10 @@ namespace osmium
         void SetOverlayVisible(bool visible) { m_ShowOverlay.store(visible); }
         void ToggleOverlay() { m_ShowOverlay.store(!m_ShowOverlay.load()); }
 
-        /// Picture placement inside the client surface (#9).
-        /// 0 = fit (keep the host aspect, letterbox), 1 = stretch (fill, may distort),
-        /// 2 = original (one host pixel per output pixel, clipped to the surface).
+        /// Picture placement from RemoteDisplayMode.
         void SetDisplayMode(int mode)
         {
-            m_DisplayMode.store(mode < 0 ? 0 : (mode > 2 ? 2 : mode), std::memory_order_relaxed);
+            m_DisplayMode.store(mode >= 0 && mode <= 5 ? mode : 0, std::memory_order_relaxed);
             m_NeedsRepaint.store(true, std::memory_order_relaxed);
         }
 
@@ -134,8 +132,9 @@ namespace osmium
         bool InitD3D11Composition(IUnknown* panelUnk, bool hdr);
         bool TryOpenHwDecoderOnDevice(const AVCodec* decoder, ID3D11Device* dev, ID3D11DeviceContext* ctx,
                                       int width, int height);
-        bool InitVideoProcessor(int srcW, int srcH, DXGI_FORMAT srcFmt, bool srcHdr, bool outputHdr);
-        bool EnsureHdrIntermediate(int w, int h);
+        bool InitVideoProcessor(int srcW, int srcH, DXGI_FORMAT srcFmt, bool srcHdr, bool outputHdr,
+                                bool useIntermediate = false);
+        bool EnsureVideoIntermediate(int w, int h, DXGI_FORMAT format);
         bool InitQuadRenderer();
         bool EnsureDecoder(proto::VideoCodecId codecId, int width, int height, uint8_t colorFlags, bool isKeyFrame);
         bool PresentD3D11Frame(AVFrame* frame, bool srcHdr, const OsmiumClientStats& stats, bool forceImmediatePresent);
@@ -227,6 +226,7 @@ namespace osmium
         Microsoft::WRL::ComPtr<ID3D11VideoProcessorOutputView> m_HdrIntermVpOutView;
         int m_HdrIntermW = 0;
         int m_HdrIntermH = 0;
+        DXGI_FORMAT m_IntermFormat = DXGI_FORMAT_UNKNOWN;
 
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_LastHwTex;
         int m_LastHwTexW = 0;
@@ -240,6 +240,7 @@ namespace osmium
         bool m_HasLastFrame = false;
         bool m_LastWasHw = false;
         bool m_VpOutputHdr = false;
+        bool m_VpUsesIntermediate = false;
 
         Microsoft::WRL::ComPtr<ID2D1Factory> m_D2DFactory;
         Microsoft::WRL::ComPtr<ID2D1RenderTarget> m_D2DRenderTarget;

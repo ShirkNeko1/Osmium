@@ -657,6 +657,10 @@ public static class NativeMethods
     public static extern void Osmium_ClientSwitchDisplay(IntPtr clientHandle, int displayIndex);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void Osmium_ClientSetHostDisplaySetting(IntPtr clientHandle, uint displayToken,
+        int displayIndex, int setting, int value);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void Osmium_ClientUpdateVideoParams(
         IntPtr clientHandle,
         int targetWidth,

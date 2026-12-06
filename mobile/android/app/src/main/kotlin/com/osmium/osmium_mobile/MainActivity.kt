@@ -34,7 +34,6 @@ import kotlin.math.min
 class MainActivity : FlutterActivity() {
     private var surfaceBridge: VideoSurfaceBridge? = null
     private val inputBridge = InputCaptureBridge()
-    private val chatAudioBridge = ChatAudioBridge()
     private val avatarExecutor = Executors.newSingleThreadExecutor()
     private var pointerCaptureActive = false
     private var pointerCaptureDesired = false
@@ -252,39 +251,6 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread { result.success(dataUri) }
                         }
                     }
-                }
-                "chatStartVoiceRecord" -> {
-                    result.success(chatAudioBridge.startRecording(this))
-                }
-                "chatGetVoiceRecordLevel" -> {
-                    result.success(chatAudioBridge.getRecordLevel())
-                }
-                "chatStopVoiceRecord" -> {
-                    avatarExecutor.execute {
-                        val rec = chatAudioBridge.stopRecording()
-                        runOnUiThread { result.success(rec) }
-                    }
-                }
-                "chatCancelVoiceRecord" -> {
-                    avatarExecutor.execute {
-                        chatAudioBridge.cancelRecording()
-                        runOnUiThread { result.success(true) }
-                    }
-                }
-                "chatPlayWavBytes" -> {
-                    val bytes = call.argument<ByteArray>("bytes")
-                    if (bytes == null || bytes.isEmpty()) {
-                        result.success(false)
-                    } else {
-                        result.success(chatAudioBridge.playWavBytes(bytes))
-                    }
-                }
-                "chatStopWavPlayback" -> {
-                    chatAudioBridge.stopPlayback()
-                    result.success(true)
-                }
-                "chatIsWavPlaying" -> {
-                    result.success(chatAudioBridge.isPlaying())
                 }
                 else -> result.notImplemented()
             }
@@ -518,7 +484,6 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        chatAudioBridge.destroy()
         setLowLatencyWifiLock(false)
         lowLatencyWifiLock = null
         avatarExecutor.shutdownNow()

@@ -542,7 +542,8 @@ namespace osmium
                 BYTE* pData = nullptr;
                 UINT32 numFrames = 0;
                 DWORD flags = 0;
-                HRESULT getBufHr = captureClient->GetBuffer(&pData, &numFrames, &flags, nullptr, nullptr);
+                UINT64 firstSampleQpc100ns = 0;
+                HRESULT getBufHr = captureClient->GetBuffer(&pData, &numFrames, &flags, nullptr, &firstSampleQpc100ns);
                 if (FAILED(getBufHr))
                 {
                     if (getBufHr == AUDCLNT_E_DEVICE_INVALIDATED || getBufHr == AUDCLNT_E_SERVICE_NOT_RUNNING)
@@ -552,6 +553,23 @@ namespace osmium
                     break;
                 }
                 const uint64_t captureNowUs = NowMicros();
+                uint64_t captureEndUs = captureNowUs;
+                if (firstSampleQpc100ns && !(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR))
+                {
+                    const auto reportedEndUs = firstSampleQpc100ns / 10 +
+                        static_cast<uint64_t>(numFrames) * 1'000'000 / mixFmt->nSamplesPerSec;
+                    if (reportedEndUs <= captureNowUs + 10'000 && reportedEndUs + 5'000'000 >= captureNowUs)
+                        captureEndUs = reportedEndUs;
+                }
+
+                if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)
+                {
+                    pcmFifo.clear();
+                    fifoReadPos = 0;
+                    streamActive = false;
+                    prevOpusLen = 0;
+                    opus_encoder_ctl(m_Opus, OPUS_RESET_STATE);
+                }
 
                 if (numFrames > 0)
                 {
@@ -619,7 +637,7 @@ namespace osmium
                     const uint64_t remainingSamples = static_cast<uint64_t>((pcmFifo.size() - fifoReadPos) / 2);
                     const uint64_t offsetUs = (remainingSamples * 1000000ULL) / 48000ULL;
                     const uint64_t frameCaptureUs =
-                        (captureNowUs > offsetUs) ? (captureNowUs - offsetUs) : captureNowUs;
+                        captureEndUs > offsetUs ? captureEndUs - offsetUs : captureEndUs;
 
                     bool frameSilent = true;
                     for (size_t i = 0; i < kFrameFloats; i += 2)

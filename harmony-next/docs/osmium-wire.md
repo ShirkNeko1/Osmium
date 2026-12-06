@@ -33,7 +33,7 @@
        encryptionRequired,boundAuth,sameAccountAuthSecret,stunHost,stunPort}`
   5. 发 `connect_auth`：
      `{type,sessionId,targetDeviceId,authTag,candidates,audioCandidates,transportCaps}`
-     `transportCaps = ["kcp-v1","audio-sep-v2","community-relay-v2","community-relay-queue","chat-v1"]`
+     `transportCaps = ["kcp-v1","audio-sep-v2","community-relay-v2","community-relay-queue"]`
   6. 收 `bridge_ready`：含主机 UDP `candidates`（`[{ip,port,type}]`）、
      `stunHost/stunPort`、`relayToken`、`samePublicNetwork`、`punchDelayMs`、`kcpEnabled`。
   7. 收 `session_established` 后开始传输。

@@ -108,7 +108,6 @@ public sealed partial class P2PCoordinator : IDisposable
                 : new byte[32];
             byte[] audioSessionToken = DeriveAudioSessionToken(sessionToken);
             byte[]? aesKey = null;
-            byte[]? chatAesKey = null;
             IntPtr transport = IntPtr.Zero;
             IntPtr audioTransport = IntPtr.Zero;
             Task<(IntPtr Handle, string CandidatesJson)>? preTransportTask = null;
@@ -186,10 +185,6 @@ public sealed partial class P2PCoordinator : IDisposable
             var epSb = new StringBuilder(128);
             OsmiumClientConfig negotiatedProfile;
             bool bridgeReadyReached = false;
-            bool chatSupported = false;
-            string chatStunHost = string.Empty;
-            ushort chatStunPort = 0;
-            bool chatSamePublicNetwork = false;
             try
             {
                 await _signaling.SendConnectChallengeAsync(
@@ -457,10 +452,6 @@ public sealed partial class P2PCoordinator : IDisposable
                     }
 
                     aesKey ??= DeriveSessionAesKey(hostEcdh, clientPubBytes, sessionToken);
-                    chatSupported = bridge.ChatSupported;
-                    chatStunHost = !string.IsNullOrWhiteSpace(bridge.StunHost) ? bridge.StunHost : (stunHost ?? string.Empty);
-                    chatStunPort = bridge.StunPort > 0 ? bridge.StunPort : stunPort;
-                    chatSamePublicNetwork = bridge.SamePublicNetwork;
 
                     NativeMethods.Osmium_SetNatPunchConservative(_settings.Settings.ConservativeNatPunch ? 1 : 0);
                     NativeMethods.Osmium_SetTransportPunchHint(transport, bridge.PunchDelayMs,
@@ -866,11 +857,6 @@ public sealed partial class P2PCoordinator : IDisposable
                         }
                     }
 
-                    if (authOk == 1 && chatSupported)
-                    {
-                        chatAesKey = DeriveChatAesKey(aesKey);
-                    }
-
                     CryptographicOperations.ZeroMemory(aesKey);
                     aesKey = null;
 
@@ -1153,28 +1139,7 @@ public sealed partial class P2PCoordinator : IDisposable
                     HostDisplayName = localHostDisplay,
                     ActiveEndpoint = epSb.ToString(),
                     TransportRoute = transportRoute,
-                    ChatSupported = chatSupported
                 };
-
-                if (chatAesKey != null)
-                {
-                    var (fallbackStunHost, fallbackStunPort) = GetStunEndpoint();
-                    var chatContext = new RemoteChatSessionContext
-                    {
-                        SessionId = args.SessionId,
-                        IsHost = true,
-                        PeerDeviceId = args.ClientDeviceId,
-                        PeerName = controllerDisplay,
-                        ChatSupported = chatSupported,
-                        ChatSessionToken16 = DeriveChatSessionToken(sessionToken),
-                        ChatAesKey32 = chatAesKey,
-                        StunHost = !string.IsNullOrWhiteSpace(chatStunHost) ? chatStunHost : (fallbackStunHost ?? string.Empty),
-                        StunPort = chatStunPort > 0 ? chatStunPort : fallbackStunPort,
-                        SamePublicNetwork = chatSamePublicNetwork
-                    };
-                    chatAesKey = null;
-                    SetActiveChatContext(chatContext);
-                }
 
                 startedHost = true;
                 var confirmWatchdogCts = new CancellationTokenSource();
@@ -1184,14 +1149,17 @@ public sealed partial class P2PCoordinator : IDisposable
                     _activeHostTransport = transport;
                     _activeHostAudioTransport = audioTransport;
                     _activeHostRelay = hostRelay;
-                    if (transportRoute is >= 1 and <= 3 && !relayOnly)
+                    if (transportRoute is >= 1 and <= 3 && !relayOnly && hostMode != RemoteConnectionMode.DirectOnly)
                     {
                         var (recoveryStunHost, recoveryStunPort) = GetStunEndpoint();
                         NativeMethods.Osmium_ConfigureTransportP2pUpgrade(transport, 1, recoveryStunHost,
                             recoveryStunPort, GetEffectiveRelayUpgradeInitialDelayMs(), GetEffectiveRelayUpgradeIntervalMs());
+                    }
+                    if (transportRoute is >= 1 and <= 3 && !relayOnly && hostRelayAllowed)
+                    {
                         _activeHostRecovery = new DirectRelayRecovery(_signaling, _log, args.SessionId,
                             SignalingClient.NormalizeServerUrl(_settings.Settings.SignalingServerUrl), sessionToken,
-                            transport, 2, GetEffectiveRelayConnectTimeoutMs(), () => { });
+                            transport, 2, GetEffectiveRelayConnectTimeoutMs());
                     }
                     if (hostAudioRelay != null && _activeHostAudioRelay == null)
                     {
@@ -1298,12 +1266,10 @@ public sealed partial class P2PCoordinator : IDisposable
                 _signaling.WebRtcOfferReceived -= OnWebRtcOffer;
                 _signaling.WebRtcIceReceived -= OnWebRtcIce;
                 if (aesKey != null) CryptographicOperations.ZeroMemory(aesKey);
-                if (chatAesKey != null) CryptographicOperations.ZeroMemory(chatAesKey);
                 CryptographicOperations.ZeroMemory(tempTag);
                 CryptographicOperations.ZeroMemory(fixedTag);
                 if (!startedHost)
                 {
-                    ClearActiveChatContext(args.SessionId);
                     if (bridgeReadyReached)
                     {
                         _ = _signaling.SendSessionEndAsync(args.SessionId, args.ClientDeviceId,
@@ -1457,8 +1423,8 @@ public sealed partial class P2PCoordinator : IDisposable
             matchesHost = _activeHostHandle != IntPtr.Zero &&
                           !string.IsNullOrEmpty(sessionId) &&
                           string.Equals(_activeHostSessionId, sessionId, StringComparison.Ordinal);
-            hostDirect = _activeHostRelay == null && _activeHostWebRtc == null &&
-                         _activeHostRecovery?.ConnectionInfo == null;
+            hostDirect = _activeHostTransport != IntPtr.Zero &&
+                         NativeMethods.Osmium_GetTransportRoute(_activeHostTransport) is >= 1 and <= 3;
         }
 
         if (matchesHost && peerSignalingOffline && hostDirect)
@@ -1697,11 +1663,9 @@ public sealed partial class P2PCoordinator : IDisposable
         if (!hadSession)
         {
             hostAudioCts?.Dispose();
-            if (!string.IsNullOrEmpty(sid)) ClearActiveChatContext(sid);
             return;
         }
 
-        ClearActiveChatContext(sid);
         StopHostClipboardWatcher();
         Interlocked.Exchange(ref _hostAuxChannel, null)?.Dispose();
 
@@ -1774,7 +1738,6 @@ public sealed partial class P2PCoordinator : IDisposable
         _signaling.SessionEnded -= OnSignalingSessionEnded;
         _signaling.SessionEstablishedReceived -= OnSignalingSessionEstablished;
         _signaling.ConnectCooldownUpdated -= OnSignalingConnectCooldownUpdated;
-        ClearActiveChatContext(null);
         DisconnectAllExtendedDisplays(notifyPeers: true);
         StopHostSession();
     }

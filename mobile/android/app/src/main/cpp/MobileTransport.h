@@ -175,17 +175,19 @@ namespace osmium::mobile
             uint16_t roundId,
             const uint8_t probeToken[16],
             const std::string& candidatesJson, bool standby = false);
-        bool VerifyProbeDirectEncrypted(MobileTransport& probe);
+        bool VerifyProbeDirectEncrypted(MobileTransport& probe, bool separateKey);
+        bool UsesPersistentRoutes() const;
+        bool WaitForAlternateDirect(MobileTransport& probe, int32_t fromRoute);
         bool ConfirmProbeOnRelay(uint16_t round, const uint8_t token[16]);
         void TickDirectPath();
-        void ReturnToRelay();
+        void ReturnToRelay(uint16_t epoch);
         int DetachWinningDirectSocket(
             sockaddr_storage& outPeer,
             socklen_t& outPeerLen,
             int32_t& outRoute,
             uint16_t& outLocalPort,
             portmap::PortMapResult& outPortMap);
-        bool PromoteFromProbeTransport(MobileTransport& probe);
+        bool PromoteFromProbeTransport(MobileTransport& probe, int32_t fromRoute, uint16_t round);
 
         static std::string BuildCandidatesJson(const std::vector<CandidateEndpoint>& list);
         static std::vector<CandidateEndpoint> ParseCandidatesJson(const char* jsonStr);
@@ -228,7 +230,14 @@ namespace osmium::mobile
         uint64_t m_LastStandbyTxMs = 0;
         uint64_t m_LastStandbyRxMs = 0;
         relaypath::DirectHealth m_DirectHealth;
+        relaypath::MediaPathHealth m_MediaPathHealth;
+        std::atomic<uint64_t> m_DirectBadSince{0};
+        std::atomic<uint64_t> m_DirectPathChangedAt{0};
+        std::atomic<uint64_t> m_DirectStandbyRxMs{0};
+        std::atomic<uint16_t> m_RelayEpoch{0};
         bool m_QualityProbe = false;
+        bool m_BackgroundProbe = false;
+        std::atomic<bool> m_ProbeCancelled{false};
         std::atomic<bool> m_VideoReassemblyStalled{false};
         std::atomic<bool> m_EncryptionEnabled{true};
         std::atomic<int32_t> m_Route{0};
@@ -283,6 +292,8 @@ namespace osmium::mobile
         bool m_UpgradeEnabled = false;
         bool m_UpgradeStop = false;
         bool m_UpgradeDeclined = false;
+        relaypath::RelayCycleBudget m_RelayCycles;
+        uint16_t m_LastHostProbeRound = 0;
         bool m_HostUpgradeRunning = false;
         std::string m_UpgradeStunHost;
         uint16_t m_UpgradeStunPort = 0;

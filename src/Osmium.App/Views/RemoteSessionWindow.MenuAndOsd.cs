@@ -1075,12 +1075,16 @@ public sealed partial class RemoteSessionWindow : Window
             Grid.SetRow(AppTitleBar, 1);
             AppTitleBar.VerticalAlignment = VerticalAlignment.Top;
             AppTitleBar.Padding = new Thickness(12, 0, 12, 0);
-            AppTitleBar.Visibility = Visibility.Collapsed;
-            FullscreenTopHoverTrigger.Visibility = Visibility.Visible;
+            FullscreenBarCollapseButton.Visibility = Visibility.Visible;
+            FullscreenBarCornerMenu.Visibility = Visibility.Visible;
+            UpdateFullscreenBarCorner();
+            CollapseFullscreenBar();
         }
         else
         {
-            FullscreenTopHoverTrigger.Visibility = Visibility.Collapsed;
+            FullscreenBarRevealButton.Visibility = Visibility.Collapsed;
+            FullscreenBarCollapseButton.Visibility = Visibility.Collapsed;
+            FullscreenBarCornerMenu.Visibility = Visibility.Collapsed;
             _fullscreenBarHideTimer.Stop();
             _appWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
             if (_lastWindowPlacement is { IsMaximized: false } placement)
@@ -1106,13 +1110,46 @@ public sealed partial class RemoteSessionWindow : Window
         });
     }
 
-    private void FullscreenTopHoverTrigger_PointerEntered(object sender, PointerRoutedEventArgs e)
+    private void FullscreenBarRevealButton_Click(object sender, RoutedEventArgs e)
     {
         if (!_isFullscreen) return;
         _pointerInTopBar = true;
         _fullscreenBarHideTimer.Stop();
         AppTitleBar.Visibility = Visibility.Visible;
+        FullscreenBarRevealButton.Visibility = Visibility.Collapsed;
+        SessionMenuButton.Focus(FocusState.Programmatic);
         UpdateTitleBarPassthroughRegions();
+    }
+
+    private void FullscreenBarCollapseButton_Click(object sender, RoutedEventArgs e) => CollapseFullscreenBar();
+
+    private void FullscreenBarCorner_Click(object sender, RoutedEventArgs e)
+    {
+        var settings = App.Engine.SettingsService;
+        settings.Settings.FullscreenBarOnLeft = ReferenceEquals(sender, FullscreenBarLeftItem);
+        settings.SaveSettings();
+        UpdateFullscreenBarCorner();
+        CollapseFullscreenBar();
+    }
+
+    private void UpdateFullscreenBarCorner()
+    {
+        bool left = App.Engine.SettingsService.Settings.FullscreenBarOnLeft;
+        FullscreenBarRevealButton.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        FullscreenBarLeftItem.IsChecked = left;
+        FullscreenBarRightItem.IsChecked = !left;
+    }
+
+    private void CollapseFullscreenBar()
+    {
+        if (!_isFullscreen) return;
+        _fullscreenBarHideTimer.Stop();
+        _pointerInTopBar = false;
+        AppTitleBar.Visibility = Visibility.Collapsed;
+        FullscreenBarRevealButton.Visibility = Visibility.Visible;
+        VideoInputSurface.Focus(FocusState.Programmatic);
+        UpdateTitleBarPassthroughRegions();
+        SyncKeyboardHookAndCursorCapture();
     }
 
     private void AppTitleBar_PointerEntered(object sender, PointerRoutedEventArgs e)
@@ -1146,44 +1183,6 @@ public sealed partial class RemoteSessionWindow : Window
         UpdateOutputVolumeMenuState();
         UpdateDisplayMenuSelection();
         UpdateTransferStatusHintUi();
-        SyncRemoteChatMenuItem();
-    }
-
-    private void SyncRemoteChatMenuItem()
-    {
-        if (RemoteChatMenuItem == null) return;
-        // Per session: the chat service may currently be bound to another session's peer, so only
-        // rely on what this session negotiated (issue #28).
-        bool supported = _launchArgs.ChatSupported;
-        bool enabledLocally = App.Engine.SettingsService.Settings.EnableRemoteChat;
-
-        if (!supported)
-        {
-            RemoteChatMenuItem.IsEnabled = false;
-            RemoteChatMenuItem.Text = LocalizationService.GetString("Session_MenuChatUnsupported");
-        }
-        else if (!enabledLocally)
-        {
-            RemoteChatMenuItem.IsEnabled = false;
-            RemoteChatMenuItem.Text = LocalizationService.GetString("Session_MenuChatDisabled");
-        }
-        else
-        {
-            RemoteChatMenuItem.IsEnabled = !_remoteSessionEnded;
-            RemoteChatMenuItem.Text = LocalizationService.GetString("Session_MenuChat");
-        }
-    }
-
-    private async void RemoteChatMenuItem_Click(object sender, RoutedEventArgs e)
-    {
-        if (_isClosed || _remoteSessionEnded) return;
-        ReleaseCursorCapture(manualPause: false);
-        ReleaseHeldRemoteInput(includeKeys: false);
-        if (App.CurrentApp != null)
-        {
-            await App.CurrentApp.OpenRemoteChatFromControlMenuAsync(ShowTopToast, RootSessionGrid.XamlRoot,
-                _launchArgs.SessionId);
-        }
     }
 
     private void SettingsFlyout_Closed(object? sender, object e)

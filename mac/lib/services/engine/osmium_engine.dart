@@ -194,23 +194,6 @@ class OsmiumEngine {
     }
   }
 
-  Uint8List? deriveChatKey(Uint8List aesKey32) {
-    final b = _bindings;
-    if (b == null || aesKey32.length < 32) return null;
-    final inPtr = calloc<Uint8>(32);
-    final outPtr = calloc<Uint8>(32);
-    try {
-      inPtr.asTypedList(32).setAll(0, aesKey32.take(32));
-      if (b.deriveChatKey(inPtr, outPtr) == 0) return null;
-      return Uint8List.fromList(outPtr.asTypedList(32));
-    } finally {
-      inPtr.asTypedList(32).fillRange(0, 32, 0);
-      outPtr.asTypedList(32).fillRange(0, 32, 0);
-      calloc.free(inPtr);
-      calloc.free(outPtr);
-    }
-  }
-
   TransportCreationResult? createTransport({
     required String? stunHost,
     required int stunPort,

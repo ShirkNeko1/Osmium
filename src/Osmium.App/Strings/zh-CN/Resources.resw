@@ -732,9 +732,23 @@
   <data name="Conn_VerifyingRelay" xml:space="preserve"><value>云端中继通道已建立，正在校验访问凭证...</value></data>
   <data name="Session_ControlCenter" xml:space="preserve"><value>控制中心</value></data>
   <data name="Session_MenuDisplay" xml:space="preserve"><value>显示器</value></data>
-  <data name="Session_MenuAspect" xml:space="preserve"><value>屏幕比例</value></data>
-  <data name="Session_AspectFit" xml:space="preserve"><value>自适应（保持被控端比例）</value></data>
-  <data name="Session_AspectStretch" xml:space="preserve"><value>拉伸填充窗口</value></data>
+  <data name="Session_MenuAspect" xml:space="preserve"><value>画面布局</value></data>
+  <data name="Session_AspectFit" xml:space="preserve"><value>适应（完整显示）</value></data>
+  <data name="Session_AspectStretch" xml:space="preserve"><value>拉伸（铺满窗口）</value></data>
+  <data name="Session_AspectFill" xml:space="preserve"><value>填充（等比铺满，可平移）</value></data>
+  <data name="Session_AspectExpand" xml:space="preserve"><value>扩展（仅等比放大，可平移）</value></data>
+  <data name="Session_AspectTile" xml:space="preserve"><value>平铺（按原始大小重复）</value></data>
+  <data name="Session_HostDisplaySettings" xml:space="preserve"><value>被控端 Windows 显示设置</value></data>
+  <data name="Session_HostDisplayScale" xml:space="preserve"><value>系统缩放比例</value></data>
+  <data name="Session_HostDisplayRefreshRate" xml:space="preserve"><value>显示器刷新率</value></data>
+  <data name="Session_HostDisplayHdr" xml:space="preserve"><value>系统 HDR</value></data>
+  <data name="Session_HostDisplayUpdated" xml:space="preserve"><value>已更新被控端显示设置</value></data>
+  <data name="Session_HostDisplayFailed" xml:space="preserve"><value>无法更改被控端显示设置</value></data>
+  <data name="Session_FullscreenBarCorner" xml:space="preserve"><value>全屏顶栏收起位置</value></data>
+  <data name="Session_FullscreenBarLeft" xml:space="preserve"><value>收起到左上角</value></data>
+  <data name="Session_FullscreenBarRight" xml:space="preserve"><value>收起到右上角</value></data>
+  <data name="Session_FullscreenBarShow" xml:space="preserve"><value>展开全屏顶栏</value></data>
+  <data name="Session_FullscreenBarHide" xml:space="preserve"><value>收起全屏顶栏</value></data>
   <data name="Session_AspectOriginal" xml:space="preserve"><value>原始分辨率（1:1，Ctrl+拖动可平移）</value></data>
   <data name="Session_AspectChanged" xml:space="preserve"><value>屏幕比例已更新</value></data>
   <data name="Session_MenuQuality" xml:space="preserve"><value>画质</value></data>
@@ -1057,50 +1071,6 @@
   <data name="RemoteLock_DisconnectBtn" xml:space="preserve"><value>断开远程连接</value></data>
   <data name="RemoteLock_ModeFull" xml:space="preserve"><value>完全控制</value></data>
   <data name="RemoteLock_ModeViewOnly" xml:space="preserve"><value>仅观看</value></data>
-  <data name="RemoteLock_ChatBtn" xml:space="preserve"><value>打开远程对话</value></data>
-  <data name="Home_OpenChatBtn" xml:space="preserve"><value>远程对话</value></data>
-  <data name="Tray_OpenChat" xml:space="preserve"><value>打开远程对话</value></data>
-  <data name="Session_MenuChat" xml:space="preserve"><value>远程对话</value></data>
-  <data name="Session_MenuChatDisabled" xml:space="preserve"><value>远程对话（设置中已关闭）</value></data>
-  <data name="Session_MenuChatUnsupported" xml:space="preserve"><value>远程对话（对方暂不支持）</value></data>
-  <data name="Set_RemoteChatTitle" xml:space="preserve"><value>启用双端远程对话</value></data>
-  <data name="Set_RemoteChatDesc" xml:space="preserve"><value>主控与被控端可通过独立加密 P2P 连接发送文字、语音消息、图片、视频和文件。远控结束后清理临时对话记录。</value></data>
-  <data name="Chat_WindowTitle" xml:space="preserve"><value>远程即时对话</value></data>
-  <data name="Chat_DefaultPeerName" xml:space="preserve"><value>远程设备</value></data>
-  <data name="Chat_PeerRoleHost" xml:space="preserve"><value>被控端</value></data>
-  <data name="Chat_PeerRoleController" xml:space="preserve"><value>主控端</value></data>
-  <data name="Chat_MeShort" xml:space="preserve"><value>我</value></data>
-  <data name="Chat_RetryConnect" xml:space="preserve"><value>重新连接</value></data>
-  <data name="Chat_EphemeralNotice" xml:space="preserve"><value>本次对话采用独立 P2P 加密链路传输，不保留任何记录，远程结束后将即刻销毁</value></data>
-  <data name="Chat_EmptyHint" xml:space="preserve"><value>建立独立 P2P 连接后，即可实时发送文本、语音、图片、视频与文件</value></data>
-  <data name="Chat_InputPlaceholder" xml:space="preserve"><value>输入消息（Enter 发送，Shift+Enter 换行，支持粘贴图片或拖拽文件）</value></data>
-  <data name="Chat_SendBtn" xml:space="preserve"><value>发送</value></data>
-  <data name="Chat_BtnFile" xml:space="preserve"><value>文件</value></data>
-  <data name="Chat_BtnVideo" xml:space="preserve"><value>视频</value></data>
-  <data name="Chat_BtnImage" xml:space="preserve"><value>图片</value></data>
-  <data name="Chat_BtnVoice" xml:space="preserve"><value>语音</value></data>
-  <data name="Chat_CancelBtn" xml:space="preserve"><value>取消</value></data>
-  <data name="Chat_SendVoiceBtn" xml:space="preserve"><value>发送语音</value></data>
-  <data name="Chat_SaveAsBtn" xml:space="preserve"><value>另存为</value></data>
-  <data name="Chat_PlayVideoBtn" xml:space="preserve"><value>播放视频</value></data>
-  <data name="Chat_VoicePlaying" xml:space="preserve"><value>播放中</value></data>
-  <data name="Chat_StatusConnectedFmt" xml:space="preserve"><value>独立 P2P 加密已连接（{0}）</value></data>
-  <data name="Chat_StatusConnecting" xml:space="preserve"><value>正在建立独立 P2P 打洞连接...</value></data>
-  <data name="Chat_StatusPeerDisabled" xml:space="preserve"><value>对方已在设置中关闭远程对话功能</value></data>
-  <data name="Chat_StatusUnsupported" xml:space="preserve"><value>对方暂不支持远程对话</value></data>
-  <data name="Chat_StatusFailed" xml:space="preserve"><value>独立 P2P 打洞连接失败，请点击重试</value></data>
-  <data name="Chat_StatusIdle" xml:space="preserve"><value>尚未建立独立 P2P 对话链路</value></data>
-  <data name="Chat_StateSending" xml:space="preserve"><value>发送中</value></data>
-  <data name="Chat_StateReceiving" xml:space="preserve"><value>接收中</value></data>
-  <data name="Chat_StateSent" xml:space="preserve"><value>已发送</value></data>
-  <data name="Chat_StateDelivered" xml:space="preserve"><value>已送达</value></data>
-  <data name="Chat_StateFailed" xml:space="preserve"><value>失败</value></data>
-  <data name="Chat_StateCanceled" xml:space="preserve"><value>已取消</value></data>
-  <data name="Chat_MicFailed" xml:space="preserve"><value>无法打开麦克风录音，请检查麦克风权限</value></data>
-  <data name="Chat_FileTooLarge" xml:space="preserve"><value>文件超过大小限制（图片最大 24 MB，文件/视频最大 512 MB）</value></data>
-  <data name="Chat_ErrLocalDisabled" xml:space="preserve"><value>你已在设置中关闭远程对话功能，请先在设置页启用</value></data>
-  <data name="Chat_ErrUnsupportedPlatform" xml:space="preserve"><value>当前会话的对方客户端暂不支持远程对话</value></data>
-  <data name="Chat_ErrNoSession" xml:space="preserve"><value>当前没有进行中的远程会话</value></data>
   <data name="ExtDisplay_Title" xml:space="preserve"><value>无线扩展显示器</value></data>
   <data name="ExtDisplay_SubtitleEmpty" xml:space="preserve"><value>可将同账号登录的手机或平板无线扩展为本机副屏，支持多台设备同时接入</value></data>
   <data name="ExtDisplay_ActiveCountFmt" xml:space="preserve"><value>已接入 {0} 台扩展屏</value></data>

@@ -21,8 +21,7 @@ internal sealed class DirectRelayRecovery : IDisposable
     public RelayConnectionInfo? ConnectionInfo => Volatile.Read(ref _relay)?.ConnectionInfo;
 
     public DirectRelayRecovery(SignalingClient signaling, LoggingService log, string sessionId,
-        string signalingOrigin, byte[] sessionToken, IntPtr transport, int role, int timeout,
-        Action onConnected)
+        string signalingOrigin, byte[] sessionToken, IntPtr transport, int role, int timeout)
     {
         _signaling = signaling;
         _sessionId = sessionId;
@@ -53,7 +52,6 @@ internal sealed class DirectRelayRecovery : IDisposable
                             {
                                 Volatile.Write(ref _relay, relay);
                                 log.Info("Session video recovered over cloud relay");
-                                onConnected();
                                 return;
                             }
                         }

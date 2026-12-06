@@ -3,17 +3,12 @@ import CoreVideo
 import Flutter
 import UIKit
 
-final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLifeCycleDelegate,
-    UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLifeCycleDelegate {
   private let registry: FlutterTextureRegistry
   private let inputEvents = OsmiumInputEvents()
   private var video: OsmiumVideoTexture?
   private var linkSink: FlutterEventSink?
   private var pendingLink: String?
-  private var voicePlayer: AVAudioPlayer?
-  private var voiceRecorder: AVAudioRecorder?
-  private var microphonePassthrough = false
-  private var exportResult: FlutterResult?
 
   init(registrar: FlutterPluginRegistrar) {
     registry = registrar.textures()
@@ -47,10 +42,6 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
 
   func sceneWillResignActive(_ scene: UIScene) {
     inputEvents.bridge.setForeground(false)
-  }
-
-  func sceneDidEnterBackground(_ scene: UIScene) {
-    _ = finishVoiceRecording(send: false)
   }
 
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) -> Bool {
@@ -102,10 +93,6 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
       _ = inputEvents.bridge.setPointerCapture(false)
       video?.close()
       video = nil
-      microphonePassthrough = false
-      _ = finishVoiceRecording(send: false)
-      voicePlayer?.stop()
-      voicePlayer = nil
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       result(nil)
     case "setPointerCapture":
@@ -117,8 +104,7 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
       let enabled = args?["enabled"] as? Bool == true
       guard video != nil else { result(false); return }
       do {
-        try configureAudio(microphone: enabled || voiceRecorder != nil)
-        microphonePassthrough = enabled
+        try configureAudio(microphone: enabled)
         result(true)
       } catch {
         result(false)
@@ -142,124 +128,9 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
         return
       }
       UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
-    case "chatStartVoiceRecord":
-      result(startVoiceRecording())
-    case "chatGetVoiceRecordLevel":
-      result(voiceRecordingLevel())
-    case "chatStopVoiceRecord":
-      result(finishVoiceRecording(send: true))
-    case "chatCancelVoiceRecord":
-      _ = finishVoiceRecording(send: false)
-      result(nil)
-    case "chatPlayWavBytes":
-      guard let bytes = args?["bytes"] as? FlutterStandardTypedData else { result(false); return }
-      voicePlayer?.stop()
-      voicePlayer = try? AVAudioPlayer(data: bytes.data)
-      result(voicePlayer?.play() ?? false)
-    case "chatStopWavPlayback":
-      voicePlayer?.stop()
-      voicePlayer = nil
-      result(nil)
-    case "chatIsWavPlaying":
-      result(voicePlayer?.isPlaying ?? false)
-    case "exportChatFile":
-      exportChatFile(path: args?["path"] as? String, result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
-  }
-
-  private func exportChatFile(path: String?, result: @escaping FlutterResult) {
-    guard exportResult == nil, let path,
-          let window = inputEvents.bridge.scene?.windows.first(where: \.isKeyWindow),
-          var presenter = window.rootViewController else {
-      result(FlutterError(code: "file_export", message: "无法打开文件选择器", details: nil))
-      return
-    }
-    while let presented = presenter.presentedViewController { presenter = presented }
-    let url = URL(fileURLWithPath: path).standardizedFileURL
-    let tempPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
-    guard url.path.hasPrefix(tempPath + "/"), FileManager.default.isReadableFile(atPath: url.path) else {
-      result(FlutterError(code: "file_export", message: "临时文件不可用", details: nil))
-      return
-    }
-    let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
-    picker.delegate = self
-    picker.presentationController?.delegate = self
-    exportResult = result
-    presenter.present(picker, animated: true)
-  }
-
-  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    finishFileExport(saved: !urls.isEmpty)
-  }
-
-  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    finishFileExport(saved: false)
-  }
-
-  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-    finishFileExport(saved: false)
-  }
-
-  private func finishFileExport(saved: Bool) {
-    let result = exportResult
-    exportResult = nil
-    result?(saved)
-  }
-
-  private func startVoiceRecording() -> Bool {
-    guard video != nil, voiceRecorder == nil,
-          AVAudioSession.sharedInstance().recordPermission == .granted else { return false }
-    let url = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString).appendingPathExtension("wav")
-    do {
-      try configureAudio(microphone: true)
-      let recorder = try AVAudioRecorder(url: url, settings: [
-        AVFormatIDKey: kAudioFormatLinearPCM,
-        AVSampleRateKey: 16_000,
-        AVNumberOfChannelsKey: 1,
-        AVLinearPCMBitDepthKey: 16,
-        AVLinearPCMIsFloatKey: false,
-        AVLinearPCMIsBigEndianKey: false,
-      ])
-      recorder.isMeteringEnabled = true
-      if recorder.record(forDuration: 60) {
-        voiceRecorder = recorder
-        return true
-      }
-    } catch {}
-    try? FileManager.default.removeItem(at: url)
-    try? configureAudio(microphone: microphonePassthrough)
-    return false
-  }
-
-  private func voiceRecordingLevel() -> [String: Any] {
-    guard let recorder = voiceRecorder else {
-      return ["level": 0.0, "durationMs": 0, "recording": false]
-    }
-    recorder.updateMeters()
-    let recording = recorder.isRecording
-    let duration = recording ? Int(recorder.currentTime * 1000) : voiceDurationMs(at: recorder.url)
-    let level = recording ? pow(10.0, Double(recorder.averagePower(forChannel: 0)) / 20) : 0
-    return ["level": level, "durationMs": duration, "recording": recording]
-  }
-
-  private func voiceDurationMs(at url: URL) -> Int {
-    guard let audio = try? AVAudioFile(forReading: url) else { return 0 }
-    return Int(1000 * Double(audio.length) / audio.fileFormat.sampleRate)
-  }
-
-  private func finishVoiceRecording(send: Bool) -> [String: Any]? {
-    guard let recorder = voiceRecorder else { return nil }
-    voiceRecorder = nil
-    recorder.stop()
-    let url = recorder.url
-    defer { try? FileManager.default.removeItem(at: url) }
-    if video != nil { try? configureAudio(microphone: microphonePassthrough) }
-    let duration = send ? voiceDurationMs(at: url) : 0
-    guard duration >= 500, let bytes = try? Data(contentsOf: url), bytes.count >= 44 else { return nil }
-    return ["bytes": FlutterStandardTypedData(bytes: bytes), "durationMs": min(duration, 60_000)]
   }
 
   private func compressAvatar(_ data: Data) -> String? {

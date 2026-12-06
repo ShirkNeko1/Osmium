@@ -161,13 +161,15 @@
             </Border>
 
 
-            <Border x:Name="FullscreenTopHoverTrigger"
-                    Height="6"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Top"
-                    Background="Transparent"
+            <Button x:Name="FullscreenBarRevealButton"
+                    Width="34" Height="26" Padding="0"
+                    HorizontalAlignment="Right" VerticalAlignment="Top"
                     Visibility="Collapsed"
-                    PointerEntered="FullscreenTopHoverTrigger_PointerEntered" />
+                    PointerEntered="AppTitleBar_PointerEntered"
+                    PointerExited="AppTitleBar_PointerExited"
+                    Click="FullscreenBarRevealButton_Click">
+                <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE70D;" FontSize="12" />
+            </Button>
         </Grid>
 
 
@@ -289,6 +291,12 @@
                                VerticalAlignment="Center" />
                 </Border>
 
+                <Button x:Name="FullscreenBarCollapseButton" Width="34" Height="36" Padding="0"
+                        Background="Transparent" BorderThickness="0" Visibility="Collapsed"
+                        Click="FullscreenBarCollapseButton_Click">
+                    <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE70E;" FontSize="12" />
+                </Button>
+
                 <Button x:Name="SessionMenuButton"
                         VerticalAlignment="Top"
                         Background="Transparent"
@@ -336,6 +344,12 @@
                                 <MenuFlyoutSubItem.Icon>
                                     <FontIcon FontFamily="{StaticResource FluentIconsFont}" Glyph="&#xF35A;" />
                                 </MenuFlyoutSubItem.Icon>
+                                <MenuFlyoutSeparator x:Name="HostDisplaySettingsSeparator" Visibility="Collapsed" />
+                                <MenuFlyoutSubItem x:Name="MenuSubHostDisplay" Visibility="Collapsed">
+                                    <MenuFlyoutSubItem x:Name="HostScaleMenu" />
+                                    <MenuFlyoutSubItem x:Name="HostRefreshRateMenu" />
+                                    <ToggleMenuFlyoutItem x:Name="HostSystemHdrItem" Click="HostSystemHdr_Click" />
+                                </MenuFlyoutSubItem>
                             </MenuFlyoutSubItem>
 
                             <MenuFlyoutSubItem x:Name="MenuSubAspect">
@@ -350,6 +364,12 @@
                                                      GroupName="AspectGroup"
                                                      Tag="1"
                                                      Click="DisplayModeMenuItem_Click" />
+                                <RadioMenuFlyoutItem x:Name="AspectFillMenuItem" GroupName="AspectGroup"
+                                                     Tag="3" Click="DisplayModeMenuItem_Click" />
+                                <RadioMenuFlyoutItem x:Name="AspectExpandMenuItem" GroupName="AspectGroup"
+                                                     Tag="4" Click="DisplayModeMenuItem_Click" />
+                                <RadioMenuFlyoutItem x:Name="AspectTileMenuItem" GroupName="AspectGroup"
+                                                     Tag="5" Click="DisplayModeMenuItem_Click" />
                                 <RadioMenuFlyoutItem x:Name="AspectOriginalMenuItem"
                                                      GroupName="AspectGroup"
                                                      Tag="2"
@@ -475,13 +495,12 @@
 
                             <MenuFlyoutSeparator />
 
-                            <MenuFlyoutItem x:Name="RemoteChatMenuItem"
-                                            Click="RemoteChatMenuItem_Click">
-                                <MenuFlyoutItem.Icon>
-                                    <FontIcon FontFamily="{StaticResource FluentIconsFont}" Glyph="&#xF287;" />
-                                </MenuFlyoutItem.Icon>
-                            </MenuFlyoutItem>
-
+                            <MenuFlyoutSubItem x:Name="FullscreenBarCornerMenu" Visibility="Collapsed">
+                                <RadioMenuFlyoutItem x:Name="FullscreenBarLeftItem" GroupName="FullscreenBarCorner"
+                                                     Click="FullscreenBarCorner_Click" />
+                                <RadioMenuFlyoutItem x:Name="FullscreenBarRightItem" GroupName="FullscreenBarCorner"
+                                                     Click="FullscreenBarCorner_Click" />
+                            </MenuFlyoutSubItem>
                             <MenuFlyoutItem x:Name="FullscreenMenuItem"
                                             KeyboardAcceleratorTextOverride="F11"
                                             Click="FullscreenBtn_Click">

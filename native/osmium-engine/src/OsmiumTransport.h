@@ -181,9 +181,11 @@ namespace osmium
         bool VerifyProbeDirectEncrypted(OsmiumTransport& probe, bool separateKey);
         bool ConfirmProbeOnRelay(uint16_t round, const uint8_t token[16]);
         bool WaitForAlternateDirect(OsmiumTransport& probe, int32_t fromRoute);
+        bool UsesPersistentRoutes() const;
+        bool CanProbeOnDirect() const;
         void TickDirectPath();
-        void ReturnToRelay();
-        bool PromoteFromProbeTransport(OsmiumTransport& probe, int32_t fromRoute);
+        void ReturnToRelay(uint16_t epoch);
+        bool PromoteFromProbeTransport(OsmiumTransport& probe, int32_t fromRoute, uint16_t round);
         SOCKET DetachWinningDirectSocket(
             sockaddr_storage& outPeer,
             int& outPeerLen,
@@ -307,6 +309,10 @@ namespace osmium
         relaypath::MediaPathHealth m_MediaPathHealth;
         std::atomic<uint64_t> m_DirectBadSince{0};
         bool m_QualityProbe = false;
+        bool m_BackgroundProbe = false;
+        std::atomic<bool> m_ProbeCancelled{false};
+        std::atomic<uint64_t> m_DirectStandbyRxMs{0};
+        std::atomic<uint16_t> m_RelayEpoch{0};
         std::atomic<bool> m_VideoReassemblyStalled{false};
         std::atomic<uint32_t> m_RelayPendingCount{0};
         std::mutex m_RelaySendMutex;
@@ -322,6 +328,8 @@ namespace osmium
         bool m_UpgradeEnabled = false;
         bool m_UpgradeStop = false;
         bool m_UpgradeDeclined = false;
+        relaypath::RelayCycleBudget m_RelayCycles;
+        uint16_t m_LastHostProbeRound = 0;
         bool m_HostUpgradeRunning = false;
         std::string m_UpgradeStunHost;
         uint16_t m_UpgradeStunPort = 0;

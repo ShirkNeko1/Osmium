@@ -39,6 +39,9 @@
     <ClInclude Include="src\HostCapture.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\HostDisplaySettings.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\HostInputInjector.h">
       <Filter>Header Files</Filter>
     </ClInclude>

@@ -55,7 +55,7 @@ VSOut main(uint vid : SV_VertexID) {
 cbuffer CbQuad : register(b0) {
     uint quadMode;
     float sdrRefNits;
-    float2 pad;
+    float2 tiles;
 };
 Texture2D tex0 : register(t0);
 SamplerState samp0 : register(s0);
@@ -115,7 +115,7 @@ float3 RollOffHighlights(float3 lin) {
 }
 
 float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
-    float3 raw = tex0.Sample(samp0, uv).rgb;
+    float3 raw = tex0.Sample(samp0, tiles.x > 0 ? frac(uv * tiles) : uv).rgb;
     if (quadMode == 1) {
         return float4(saturate(raw), 1.0);
     }
@@ -155,7 +155,7 @@ cbuffer CbYuv : register(b0) {
     float2 uvMinC;
     float2 uvMaxC;
     float2 uvScaleFrac;
-    float2 pad1;
+    float2 tiles;
 };
 Texture2DArray texY : register(t0);
 Texture2DArray texUV : register(t1);
@@ -216,7 +216,7 @@ float3 RollOffHighlights(float3 lin) {
 }
 
 float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
-    float2 uvScaled = uv * uvScaleFrac;
+    float2 uvScaled = (tiles.x > 0 ? frac(uv * tiles) : uv) * uvScaleFrac;
     float yRaw = texY.Sample(samp0, float3(clamp(uvScaled, uvMinY, uvMaxY), 0.0)).r;
     float2 cbcrRaw = texUV.Sample(samp0, float3(clamp(uvScaled, uvMinC, uvMaxC), 0.0)).rg;
 
@@ -1120,11 +1120,12 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         sc4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof(meta), &meta);
     }
 
-    bool ClientVideoDecoder::InitVideoProcessor(int srcW, int srcH, DXGI_FORMAT srcFmt, bool srcHdr, bool outputHdr)
+    bool ClientVideoDecoder::InitVideoProcessor(int srcW, int srcH, DXGI_FORMAT srcFmt, bool srcHdr,
+                                                 bool outputHdr, bool useIntermediate)
     {
         if (!m_VideoDevice || !m_VideoContext) return false;
         if (m_Vp && m_VpSrcW == srcW && m_VpSrcH == srcH && m_VpSrcFmt == srcFmt &&
-            m_VpSrcHdr == srcHdr && m_VpOutputHdr == outputHdr)
+            m_VpSrcHdr == srcHdr && m_VpOutputHdr == outputHdr && m_VpUsesIntermediate == useIntermediate)
         {
             return true;
         }
@@ -1140,8 +1141,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
         content.InputWidth = static_cast<UINT>(srcW);
         content.InputHeight = static_cast<UINT>(srcH);
-        content.OutputWidth = static_cast<UINT>(std::max(1, outputHdr && !m_SwapChainIsHdr ? srcW : m_WindowWidth));
-        content.OutputHeight = static_cast<UINT>(std::max(1, outputHdr && !m_SwapChainIsHdr ? srcH : m_WindowHeight));
+        content.OutputWidth = static_cast<UINT>(std::max(1, useIntermediate ? srcW : m_WindowWidth));
+        content.OutputHeight = static_cast<UINT>(std::max(1, useIntermediate ? srcH : m_WindowHeight));
         content.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
 
         if (FAILED(m_VideoDevice->CreateVideoProcessorEnumerator(&content, &m_VpEnum)) ||
@@ -1195,19 +1196,21 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         m_VpSrcFmt = srcFmt;
         m_VpSrcHdr = srcHdr;
         m_VpOutputHdr = outputHdr;
+        m_VpUsesIntermediate = useIntermediate;
         return true;
     }
 
-    bool ClientVideoDecoder::EnsureHdrIntermediate(int w, int h)
+    bool ClientVideoDecoder::EnsureVideoIntermediate(int w, int h, DXGI_FORMAT format)
     {
         if (!m_Device || !m_VideoDevice || !m_VpEnum || w <= 0 || h <= 0) return false;
-        if (m_HdrIntermTex && m_HdrIntermSrv && m_HdrIntermVpOutView &&
-            m_HdrIntermW == w && m_HdrIntermH == h)
+        const bool sameTexture = m_HdrIntermTex && m_HdrIntermSrv &&
+                                 m_HdrIntermW == w && m_HdrIntermH == h && m_IntermFormat == format;
+        if (sameTexture && m_HdrIntermVpOutView)
         {
             return true;
         }
         m_HdrIntermVpOutView.Reset();
-        if (!m_HdrIntermTex || !m_HdrIntermSrv || m_HdrIntermW != w || m_HdrIntermH != h)
+        if (!sameTexture)
         {
             m_HdrIntermSrv.Reset();
             m_HdrIntermTex.Reset();
@@ -1216,7 +1219,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             td.Height = static_cast<UINT>(h);
             td.MipLevels = 1;
             td.ArraySize = 1;
-            td.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+            td.Format = format;
             td.SampleDesc.Count = 1;
             td.Usage = D3D11_USAGE_DEFAULT;
             td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
@@ -1231,6 +1234,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             }
             m_HdrIntermW = w;
             m_HdrIntermH = h;
+            m_IntermFormat = format;
         }
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovDesc{};
         ovDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
@@ -1974,7 +1978,9 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             cb->uvMaxC[1] = std::max(cb->uvMinC[1], (contentH - 1.0f) / texH);
             cb->uvScaleFrac[0] = contentW / texW;
             cb->uvScaleFrac[1] = contentH / texH;
-            cb->pad1[0] = cb->pad1[1] = 0.0f;
+            const bool tiled = m_DisplayMode.load(std::memory_order_relaxed) == 5;
+            cb->pad1[0] = tiled ? vp.Width / frameW : 0.0f;
+            cb->pad1[1] = tiled ? vp.Height / frameH : 0.0f;
             m_Context->Unmap(m_YuvCb.Get(), 0);
         }
 
@@ -2044,10 +2050,12 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         if (!m_VideoDevice || !m_VideoContext) return false;
 
         const bool useGpuTonemap = srcHdr && !m_SwapChainIsHdr && m_VS && m_PS && m_Sampler;
-        const bool vpOutHdr = m_SwapChainIsHdr || useGpuTonemap;
+        const bool useQuad = useGpuTonemap ||
+            (m_DisplayMode.load(std::memory_order_relaxed) != 0 && m_VS && m_PS && m_Sampler);
+        const bool vpOutHdr = useQuad ? srcHdr : m_SwapChainIsHdr;
 
         if (!InitVideoProcessor(static_cast<int>(srcDesc.Width), static_cast<int>(srcDesc.Height), srcDesc.Format,
-                                srcHdr, vpOutHdr))
+                                srcHdr, vpOutHdr, useQuad))
         {
             return false;
         }
@@ -2096,15 +2104,17 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             m_Vp.Reset();
             m_VpEnum.Reset();
             if (!InitVideoProcessor(static_cast<int>(srcDesc.Width), static_cast<int>(srcDesc.Height), srcDesc.Format,
-                                    srcHdr, vpOutHdr) ||
+                                    srcHdr, vpOutHdr, useQuad) ||
                 !acquireInputView(&inputViewPtr, tempInputView))
             {
                 return false;
             }
         }
 
-        if (useGpuTonemap && EnsureHdrIntermediate(frameW, frameH))
+        if (useQuad)
         {
+            const auto format = srcHdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+            if (!EnsureVideoIntermediate(frameW, frameH, format)) return false;
             RECT srcRect{0, 0, frameW, frameH};
             m_VideoContext->VideoProcessorSetStreamSourceRect(m_Vp.Get(), 0, TRUE, &srcRect);
             m_VideoContext->VideoProcessorSetStreamDestRect(m_Vp.Get(), 0, TRUE, &srcRect);
@@ -2114,7 +2124,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             stream.pInputSurface = inputViewPtr;
             if (SUCCEEDED(m_VideoContext->VideoProcessorBlt(m_Vp.Get(), m_HdrIntermVpOutView.Get(), 0, 1, &stream)))
             {
-                return RenderQuadSrvLocked(m_HdrIntermSrv.Get(), frameW, frameH, true, syncInterval, stats);
+                return RenderQuadSrvLocked(m_HdrIntermSrv.Get(), frameW, frameH, srcHdr, syncInterval, stats);
             }
             m_HdrIntermVpOutView.Reset();
             return false;
@@ -2315,14 +2325,12 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         const float winH = static_cast<float>(std::max(1, m_WindowHeight));
         const float srcW = static_cast<float>(std::max(1, frameW));
         const float srcH = static_cast<float>(std::max(1, frameH));
-        const double srcAspect = static_cast<double>(srcW) / static_cast<double>(srcH);
-
         D3D11_VIEWPORT vp{};
         vp.MinDepth = 0.0f;
         vp.MaxDepth = 1.0f;
 
         const int mode = m_DisplayMode.load(std::memory_order_relaxed);
-        if (mode == 1)
+        if (mode == 1 || mode == 5)
         {
             // Stretch: fill the surface, the host aspect is intentionally ignored.
             vp.Width = winW;
@@ -2332,37 +2340,16 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             return vp;
         }
 
-        if (mode == 2)
-        {
-            // Original: one host pixel per output pixel, centred on the surface and
-            // clipped when the host is larger. Pan slides the hidden overflow.
-            const float panX = m_ViewPanX.load(std::memory_order_relaxed);
-            const float panY = m_ViewPanY.load(std::memory_order_relaxed);
-            const float overflowX = std::max(0.0f, srcW - winW);
-            const float overflowY = std::max(0.0f, srcH - winH);
-            vp.Width = srcW;
-            vp.Height = srcH;
-            vp.TopLeftX = (winW - srcW) * 0.5f - panX * overflowX * 0.5f;
-            vp.TopLeftY = (winH - srcH) * 0.5f - panY * overflowY * 0.5f;
-            return vp;
-        }
-
-        // Fit: keep the host aspect and letterbox the rest.
-        const double dstAspect = static_cast<double>(winW) / static_cast<double>(winH);
-        if (srcAspect > dstAspect)
-        {
-            vp.Width = winW;
-            vp.Height = static_cast<float>(winW / srcAspect);
-            vp.TopLeftX = 0.0f;
-            vp.TopLeftY = (winH - vp.Height) * 0.5f;
-        }
-        else
-        {
-            vp.Height = winH;
-            vp.Width = static_cast<float>(winH * srcAspect);
-            vp.TopLeftY = 0.0f;
-            vp.TopLeftX = (winW - vp.Width) * 0.5f;
-        }
+        const float fit = std::min(winW / srcW, winH / srcH);
+        const float zoom = mode == 2 ? 1.0f
+            : mode == 3 ? std::max(winW / srcW, winH / srcH)
+            : mode == 4 ? std::max(1.0f, fit) : fit;
+        vp.Width = srcW * zoom;
+        vp.Height = srcH * zoom;
+        const float overflowX = std::max(0.0f, vp.Width - winW);
+        const float overflowY = std::max(0.0f, vp.Height - winH);
+        vp.TopLeftX = (winW - vp.Width - m_ViewPanX.load(std::memory_order_relaxed) * overflowX) * 0.5f;
+        vp.TopLeftY = (winH - vp.Height - m_ViewPanY.load(std::memory_order_relaxed) * overflowY) * 0.5f;
         return vp;
     }
 
@@ -2382,6 +2369,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         else if (srcHdr && !m_SwapChainIsHdr) quadMode = 2U;
         else if (!srcHdr && m_SwapChainIsHdr) quadMode = 3U;
 
+        const D3D11_VIEWPORT vp = ComputeVideoViewport(fw, fh);
         if (m_QuadCb)
         {
             D3D11_MAPPED_SUBRESOURCE cbMap{};
@@ -2390,12 +2378,13 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
                 auto* cb = static_cast<CbQuadData*>(cbMap.pData);
                 cb->quadMode = quadMode;
                 cb->sdrRefNits = std::clamp(m_ClientSdrWhiteScale * 80.0f, 80.0f, 480.0f);
-                cb->pad[0] = cb->pad[1] = 0.0f;
+                const bool tiled = m_DisplayMode.load(std::memory_order_relaxed) == 5;
+                cb->pad[0] = tiled ? vp.Width / fw : 0.0f;
+                cb->pad[1] = tiled ? vp.Height / fh : 0.0f;
                 m_Context->Unmap(m_QuadCb.Get(), 0);
             }
         }
 
-        const D3D11_VIEWPORT vp = ComputeVideoViewport(fw, fh);
         m_Context->RSSetViewports(1, &vp);
 
         m_Context->IASetInputLayout(nullptr);

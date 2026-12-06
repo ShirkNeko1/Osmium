@@ -32,14 +32,7 @@ public sealed partial class RemoteSessionWindow : Window
 {
     private (float normX, float normY) ComputeNormalizedVideoCoords(Point localDip)
     {
-        double vw = Math.Max(1.0, VideoInputSurface.ActualWidth);
-        double vh = Math.Max(1.0, VideoInputSurface.ActualHeight);
-        // The picture placement follows the display mode (#9), so pointers have to
-        // be mapped through the same viewport the renderer used.
-        Rect vp = CurrentVideoViewportDip();
-        float nx = Math.Clamp((float)((localDip.X - vp.X) / Math.Max(1.0, vp.Width)), 0f, 1f);
-        float ny = Math.Clamp((float)((localDip.Y - vp.Y) / Math.Max(1.0, vp.Height)), 0f, 1f);
-        return (nx, ny);
+        return MapToVideo(localDip.X, localDip.Y, CurrentVideoViewportDip());
     }
 
     private void VideoInputSurface_PointerEntered(object sender, PointerRoutedEventArgs e)
@@ -882,8 +875,7 @@ public sealed partial class RemoteSessionWindow : Window
         }
 
         Rect vp = ComputeVideoViewportRect(sw, sh, srcW, srcH, 1.0);
-        nx = Math.Clamp((float)((localX - vp.X) / Math.Max(1.0, vp.Width)), 0f, 1f);
-        ny = Math.Clamp((float)((localY - vp.Y) / Math.Max(1.0, vp.Height)), 0f, 1f);
+        (nx, ny) = MapToVideo(localX, localY, vp);
         return true;
     }
 

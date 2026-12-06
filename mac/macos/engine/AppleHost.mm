@@ -314,7 +314,7 @@ bool SameTag(const uint8_t* a, const uint8_t* b) {
 
 void ReplyAuth(MobileTransport& t, bool accept) {
     proto::AuthResponsePayload response{};
-    response.hdr.flags = accept ? (proto::kPeerCapInputStateSync | proto::kPeerCapP2pUpgrade | proto::kPeerCapAdaptiveRoute) : 0;
+    response.hdr.flags = accept ? (proto::kPeerCapInputStateSync | proto::kPeerCapP2pUpgrade | proto::kPeerCapAdaptiveRoute | proto::kPeerCapPersistentRoutes) : 0;
     response.accepted = accept;
     response.errorCode = accept ? 0 : 403;
     std::strcpy(response.message, accept ? "Authenticated" : "Invalid remote access code");
@@ -531,6 +531,8 @@ struct Host {
     static constexpr int audioFrameSize = 960;
     std::array<float, audioFrameSize * 2> audioFrame{};
     int audioUsed = 0;
+    uint64_t audioCaptureUs = 0;
+    bool audioStreamStart = true;
     uint32_t audioSequence = 0;
     int lastAudioBitrate = 0;
     VTCompressionSessionRef encoder = nullptr;
@@ -1040,6 +1042,7 @@ void Host::OnAudioSample(CMSampleBufferRef sample) {
     auto* channel = (audio && audio->IsConnected()) ? audio : &transport;
     if (!channel->IsConnected() || Stopping() || audioMuted.load() || !CMSampleBufferIsValid(sample)) {
         audioUsed = 0;
+        audioStreamStart = true;
         return;
     }
     const auto format = CMSampleBufferGetFormatDescription(sample);
@@ -1072,7 +1075,18 @@ void Host::OnAudioSample(CMSampleBufferRef sample) {
         auto count = std::min<CMItemCount>(CMSampleBufferGetNumSamples(sample),
             buffers[0].mDataByteSize / (sizeof(float) * (planar ? 1 : 2)));
         if (planar) count = std::min<CMItemCount>(count, buffers[1].mDataByteSize / sizeof(float));
+        const auto nowUs = MobileTransport::NowMicros();
+        const auto ageSec = CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()),
+            CMSampleBufferGetPresentationTimeStamp(sample)));
+        const auto captureAgeUs = std::isfinite(ageSec) && ageSec >= 0 && ageSec <= 5
+            ? static_cast<uint64_t>(ageSec * 1'000'000) : static_cast<uint64_t>(count) * 1'000'000 / 48'000;
+        const uint64_t firstCaptureUs = nowUs > captureAgeUs ? nowUs - captureAgeUs : nowUs;
+        if (audioUsed && firstCaptureUs > audioCaptureUs + 60'000) {
+            audioUsed = 0;
+            audioStreamStart = true;
+        }
         for (CMItemCount i = 0; left && right && i < count && !Stopping(); ++i) {
+            if (!audioUsed) audioCaptureUs = firstCaptureUs + static_cast<uint64_t>(i) * 1'000'000 / 48'000;
             audioFrame[2 * audioUsed] = left[planar ? i : 2 * i];
             audioFrame[2 * audioUsed + 1] = right[planar ? i : 2 * i + 1];
             if (++audioUsed != audioFrameSize) continue;
@@ -1082,9 +1096,10 @@ void Host::OnAudioSample(CMSampleBufferRef sample) {
             const int bytes = opus_encode_float(audioEncoder, audioFrame.data(), audioFrameSize,
                 packet.data() + sizeof(*header), packet.size() - sizeof(*header));
             if (bytes <= 0) continue;
-            header->hdr.flags = audioSequence == 0 ? proto::kAudioFlagStreamStart : 0;
+            header->hdr.flags = audioStreamStart ? proto::kAudioFlagStreamStart : 0;
+            audioStreamStart = false;
             header->sequence = ++audioSequence;
-            header->captureTimeUs = MobileTransport::NowMicros();
+            header->captureTimeUs = audioCaptureUs;
             header->sampleRate = 48000;
             header->channels = 2;
             header->codecFlags = proto::kAudioCodecFlagOpusAudioMode;

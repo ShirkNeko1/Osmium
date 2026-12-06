@@ -97,10 +97,6 @@ OSMIUM_MOBILE_API int32_t OsmiumMobile_DeriveAudioKey(
     const uint8_t* aesKey32,
     uint8_t* outAudioKey32);
 
-OSMIUM_MOBILE_API int32_t OsmiumMobile_DeriveChatKey(
-    const uint8_t* aesKey32,
-    uint8_t* outChatKey32);
-
 // ---------------------------------------------------------------------------
 // Transport & Handshake
 // ---------------------------------------------------------------------------

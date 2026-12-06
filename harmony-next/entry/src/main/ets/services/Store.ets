@@ -29,7 +29,6 @@ export class Store {
     AppStorage.setOrCreate('yuv444', Store.getBool('yuv444', false));
     AppStorage.setOrCreate('relayOnly', Store.getBool('relayOnly', false));
     AppStorage.setOrCreate('conservativeNat', Store.getBool('conservativeNat', false));
-    AppStorage.setOrCreate('remoteChat', Store.getBool('remoteChat', true));
     AppStorage.setOrCreate('autoKeyboard', Store.getBool('autoKeyboard', true));
     AppStorage.setOrCreate('pinchZoom', Store.getBool('pinchZoom', true));
     AppStorage.setOrCreate('magnifier', Store.getBool('magnifier', true));
@@ -220,7 +219,6 @@ export class Store {
     Store.setBool('yuv444', false);
     Store.setBool('relayOnly', false);
     Store.setBool('conservativeNat', false);
-    Store.setBool('remoteChat', true);
     Store.setBool('autoKeyboard', true);
     Store.setBool('pinchZoom', true);
     Store.setBool('magnifier', true);

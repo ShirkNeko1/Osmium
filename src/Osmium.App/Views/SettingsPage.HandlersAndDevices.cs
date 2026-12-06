@@ -521,13 +521,6 @@ public sealed partial class SettingsPage : Page
         s.EnableSharedClipboard = SharedClipboardDefaultSwitch.IsOn;
         s.SharedClipboardSyncImages = SharedClipboardImagesSwitch.IsOn;
         s.EnableFileTransfer = FileTransferDefaultSwitch.IsOn;
-        bool chatDisabledNow = s.EnableRemoteChat && !RemoteChatSwitch.IsOn;
-        s.EnableRemoteChat = RemoteChatSwitch.IsOn;
-        if (chatDisabledNow)
-        {
-            App.CurrentApp?.CloseAndDestroyRemoteChatWindowOnUi();
-        }
-
         if (yuvChanged)
         {
             MaybeAutoAdjustBitrate();

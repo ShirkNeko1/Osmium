@@ -27,7 +27,6 @@ struct SettingsPage {
   @StorageLink('clipboard') clipboard: boolean = true;
   @StorageLink('haptics') haptics: boolean = true;
   @StorageLink('audio') audio: boolean = true;
-  @StorageLink('remoteChat') remoteChat: boolean = true;
 
   private choose(options: string[], selected: number, apply: (value: string) => void): void {
     TextPickerDialog.show({
@@ -425,22 +424,10 @@ struct SettingsPage {
               accent: C.green,
               isOn: this.audio,
               isDark: this.isDark,
+              showDivider: false,
               onToggle: (value: boolean) => {
                 this.audio = value;
                 Store.setBool('audio', value);
-              }
-            })
-            ToggleRow({
-              icon: 'mic',
-              title: '远程语音',
-              subtitle: '允许主机端麦克风输入',
-              accent: C.pink,
-              isOn: this.remoteChat,
-              isDark: this.isDark,
-              showDivider: false,
-              onToggle: (value: boolean) => {
-                this.remoteChat = value;
-                Store.setBool('remoteChat', value);
               }
             })
           }

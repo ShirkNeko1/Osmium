@@ -428,80 +428,11 @@ public sealed class BridgeReadyEventArgs : EventArgs
         init;
     }
 
-    public bool ChatSupported
-    {
-        get;
-        init;
-    }
-
     public int PunchDelayMs
     {
         get;
         init;
     }
-}
-
-public sealed class ChatSignalEventArgs : EventArgs
-{
-    public required string SessionId
-    {
-        get;
-        init;
-    }
-
-    public string FromDeviceId
-    {
-        get;
-        init;
-    } = string.Empty;
-
-    public string FromRole
-    {
-        get;
-        init;
-    } = string.Empty;
-
-    public required string Action
-    {
-        get;
-        init;
-    }
-
-    public string CandidatesJson
-    {
-        get;
-        init;
-    } = "[]";
-
-    public string StunHost
-    {
-        get;
-        init;
-    } = string.Empty;
-
-    public ushort StunPort
-    {
-        get;
-        init;
-    }
-
-    public bool SamePublicNetwork
-    {
-        get;
-        init;
-    }
-
-    public int PunchDelayMs
-    {
-        get;
-        init;
-    }
-
-    public string Reason
-    {
-        get;
-        init;
-    } = string.Empty;
 }
 
 internal sealed record RelayQueueStatus(string SessionId, string Channel, int Position, int Total);
@@ -961,7 +892,6 @@ public sealed partial class SignalingClient : IDisposable
     public event Action<ConnectAuthEventArgs>? ConnectAuthReceived;
     public event Action<ConnectAuthVerifiedEventArgs>? ConnectAuthVerified;
     public event Action<BridgeReadyEventArgs>? BridgeReady;
-    public event Action<ChatSignalEventArgs>? ChatSignalReceived;
     public event Action<ExtendedDisplayInviteReplyEventArgs>? ExtendedDisplayInviteReplyReceived;
     public event Action<IReadOnlyList<ServerAnnouncement>>? AnnouncementsPushed;
     public event Action<RelayFallbackEventArgs>? RelayFallbackReceived;
@@ -1348,7 +1278,7 @@ public sealed partial class SignalingClient : IDisposable
 
     private static readonly string[] LocalTransportCaps =
         ["kcp-v1", "audio-sep-v2", "community-relay-v2", "community-relay-queue", "community-relay-recovery",
-         "community-relay-quality-v1", "community-relay-path-v1", "community-relay-overlap-v1", "chat-v1"];
+         "community-relay-quality-v1", "community-relay-path-v1", "community-relay-overlap-v1"];
 
     public async Task<bool> SendConnectAuthAsync(
         string sessionId,
@@ -1697,44 +1627,6 @@ public sealed partial class SignalingClient : IDisposable
         {
             type = "relay_route_status", sessionId, channel, routeId, status = "diagnosis", reason = report.Reason
         }).ConfigureAwait(false);
-    }
-
-    public Task<bool> SendChatSignalAsync(
-        string sessionId,
-        string action,
-        string? candidatesJson = null,
-        string? reason = null,
-        CancellationToken ct = default)
-    {
-        if (action is "open" or "accept")
-        {
-            using var candDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(candidatesJson) ? "[]" : candidatesJson);
-            return SendJsonAsync(new
-            {
-                type = "chat_signal",
-                sessionId,
-                action,
-                candidates = candDoc.RootElement
-            }, ct);
-        }
-
-        if (action == "reject")
-        {
-            return SendJsonAsync(new
-            {
-                type = "chat_signal",
-                sessionId,
-                action,
-                reason = string.IsNullOrWhiteSpace(reason) ? "REJECTED" : reason
-            }, ct);
-        }
-
-        return SendJsonAsync(new
-        {
-            type = "chat_signal",
-            sessionId,
-            action
-        }, ct);
     }
 
     public Task<bool> SendExtendedDisplayInviteAsync(

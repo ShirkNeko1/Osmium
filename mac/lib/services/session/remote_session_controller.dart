@@ -23,7 +23,6 @@ import '../signaling/signaling_client.dart';
 import 'aux_channel.dart';
 import 'community_relay_connection.dart';
 import 'relay_packets.dart';
-import 'remote_chat_service.dart';
 import 'session_clipboard.dart';
 
 enum SessionPhase {
@@ -203,7 +202,6 @@ class RemoteSessionController extends ChangeNotifier {
     required this.platformBridge,
     required this.signaling,
     required OsmiumSettings initialSettings,
-    this.chatService,
     RemoteSessionProfile? profile,
     this.onProfileChanged,
     this.solveCaptcha,
@@ -222,7 +220,6 @@ class RemoteSessionController extends ChangeNotifier {
   final OsmiumEngine engine;
   final PlatformBridge platformBridge;
   final SignalingClient signaling;
-  final RemoteChatService? chatService;
 
   final ConnectCaptchaSolver? solveCaptcha;
   final Future<String?> Function()? refreshAuthToken;
@@ -502,7 +499,7 @@ class RemoteSessionController extends ChangeNotifier {
     }
 
     final epoch = ++_connectEpoch;
-    final relayOnly = _settings.relayOnly;
+    var relayOnly = _settings.relayOnly;
     _cancelling = false;
     _request = req;
     _hostName = req.targetDeviceName;
@@ -724,6 +721,7 @@ class RemoteSessionController extends ChangeNotifier {
         ltoken: ltoken,
         sameAccountConnect: req.sameAccount || req.extendedDisplay,
         viewOnly: req.viewOnly,
+        relayOnly: relayOnly,
         extendedDisplay: req.extendedDisplay,
         extendedDisplaySpec: req.extendedDisplay
             ? <String, dynamic>{
@@ -769,6 +767,7 @@ class RemoteSessionController extends ChangeNotifier {
 
       // Step 4: Derive ECDH + HKDF-SHA256 AES key & HMAC auth tag
       _setPhase(SessionPhase.authenticating, '正在验证安全密钥');
+      relayOnly = relayOnly || challenge.relayOnly;
       final peerPubBytes = base64Decode(challenge.hostPublicKeyBase64);
       final nonceBytes = base64Decode(challenge.hostChallengeNonceBase64);
       final effectiveCode =
@@ -1080,16 +1079,17 @@ class RemoteSessionController extends ChangeNotifier {
         }
         if (aborted() || !relayOk) return false;
         _relayAttempts++;
-        engine.configureTransportP2pUpgrade(
-          transport: _transportHandle!,
-          enabled: !relayOnly,
-          stunHost: relayOnly ? null : stunHost,
-          stunPort: relayOnly ? 0 : stunPort,
-          initialDelayMs: 1000,
-          intervalMs: 15000,
-        );
         return true;
       }
+
+      engine.configureTransportP2pUpgrade(
+        transport: _transportHandle!,
+        enabled: !relayOnly,
+        stunHost: relayOnly ? null : stunHost,
+        stunPort: relayOnly ? 0 : stunPort,
+        initialDelayMs: 1000,
+        intervalMs: 15000,
+      );
 
       var usedRelay = false;
       final punched = await tryDirectVideo();
@@ -1196,34 +1196,6 @@ class RemoteSessionController extends ChangeNotifier {
         );
       }
 
-      if (!req.extendedDisplay && chatService != null) {
-        final chatAesKey = engine.deriveChatKey(material.aesKey32);
-        if (chatAesKey != null) {
-          final chatToken = RemoteChatProtocol.deriveChatSessionToken(
-            sessionToken,
-          );
-          final chatStunHost = bridge.stunHost.isNotEmpty
-              ? bridge.stunHost
-              : stunHost;
-          final chatStunPort = bridge.stunPort > 0 ? bridge.stunPort : stunPort;
-          chatService!.setContext(
-            RemoteChatContext(
-              sessionId: sid,
-              peerDeviceId: req.targetDeviceId,
-              peerName: hostName.isNotEmpty ? hostName : req.targetDeviceName,
-              isLocalHost: false,
-              chatSupported: bridge.chatSupported,
-              samePublicNetwork: bridge.samePublicNetwork,
-              stunHost: chatStunHost,
-              stunPort: chatStunPort,
-              chatSessionToken16: chatToken,
-              chatAesKey32: chatAesKey,
-            ),
-          );
-          chatToken.fillRange(0, chatToken.length, 0);
-          chatAesKey.fillRange(0, chatAesKey.length, 0);
-        }
-      }
       material.aesKey32.fillRange(0, material.aesKey32.length, 0);
       material.authTag32.fillRange(0, material.authTag32.length, 0);
 
@@ -2671,9 +2643,6 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   Future<void> _cleanupNative({required bool notifySignaling}) async {
-    if (_sessionId.isNotEmpty) {
-      chatService?.clearContextForSession(_sessionId);
-    }
     _resetGamepadMouse();
     _clipboard?.dispose();
     _clipboard = null;

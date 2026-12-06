@@ -959,12 +959,6 @@ extern "C"
         return DeriveDirectionalSubkey(aesKey32, "OSM2-AUDIO-KEY", outAudioKey32) ? 1 : 0;
     }
 
-    int32_t OsmiumMobile_DeriveChatKey(const uint8_t* aesKey32, uint8_t* outChatKey32)
-    {
-        if (!aesKey32 || !outChatKey32) return 0;
-        return DeriveDirectionalSubkey(aesKey32, "OSM2-CHAT-KEY", outChatKey32) ? 1 : 0;
-    }
-
     int32_t OsmiumMobile_CreateTransport(
         const char* stunHost,
         uint16_t stunPort,

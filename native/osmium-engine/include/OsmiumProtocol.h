@@ -63,7 +63,8 @@ namespace osmium::proto
         InputStateSync = 0x41,
         HostCursorShape = 0x42,
         HostGamepadRumble = 0x43,
-        ChatData = 0x44,
+        ControlDisplaySettings = 0x45,
+        HostDisplaySettings = 0x46,
         KcpSegment = 0x50,
         P2pUpgradeControl = 0x51,
         P2pPathProbe = 0x52
@@ -90,8 +91,10 @@ namespace osmium::proto
     constexpr uint8_t kPeerCapGamepadRumble = 0x10;
     constexpr uint8_t kPeerCapAdaptiveRoute = 0x08;
     constexpr uint8_t kPeerCapDirectRecovery = 0x04;
+    constexpr uint8_t kPeerCapSystemDisplaySettings = 0x02;
+    constexpr uint8_t kPeerCapPersistentRoutes = 0x01;
     constexpr uint8_t kLocalPeerCaps = kPeerCapVideoFec | kPeerCapInputStateSync | kPeerCapP2pUpgrade |
-        kPeerCapAdaptiveRoute;
+        kPeerCapAdaptiveRoute | kPeerCapPersistentRoutes;
 
     enum class P2pUpgradeOp : uint8_t
     {
@@ -317,6 +320,12 @@ namespace osmium::proto
         uint8_t padding[1093];
     };
 
+    struct P2pStandbyPayload
+    {
+        AppPacketHeader hdr;
+        uint8_t ready;
+    };
+
     struct InputGamepadPayload
     {
         AppPacketHeader hdr;
@@ -365,6 +374,15 @@ namespace osmium::proto
     {
         AppPacketHeader hdr;
         int32_t displayIndex;
+    };
+
+    struct ControlDisplaySettingsPayload
+    {
+        AppPacketHeader hdr;
+        uint32_t displayToken;
+        int32_t displayIndex;
+        int32_t setting;
+        int32_t value;
     };
 
     struct ControlVideoParamsPayload
@@ -469,6 +487,8 @@ namespace osmium::proto
         case AppPacketType::InputMouseWheel:
         case AppPacketType::InputUnicodeText:
         case AppPacketType::ControlSwitchDisplay:
+        case AppPacketType::ControlDisplaySettings:
+        case AppPacketType::HostDisplaySettings:
         case AppPacketType::ControlVideoParams:
         case AppPacketType::ControlMouseMode:
         case AppPacketType::ControlTextFocus:
@@ -503,7 +523,6 @@ namespace osmium::proto
             return 0;
 
         case AppPacketType::AuxData:
-        case AppPacketType::ChatData:
             return kKcpConvAux;
 
         default:

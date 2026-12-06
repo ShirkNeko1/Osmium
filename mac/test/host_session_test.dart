@@ -670,30 +670,14 @@ void main() {
       extendedDisplay: true,
       extendedDisplaySpec: spec.toJson(),
     );
-    signaling.sendChatSignal(
-      sessionId: 'ABCD',
-      action: 'open',
-      candidatesJson: '[{"ip":"1.2.3.4"}]',
-    );
-    signaling.sendChatSignal(
-      sessionId: 'ABCD',
-      action: 'reject',
-      reason: 'BUSY',
-    );
     await Future<void>.delayed(Duration.zero);
-    expect(captured.length, 3);
+    expect(captured.length, 1);
     expect(captured[0]['type'], 'connect_request');
     expect(captured[0]['extendedDisplay'], isTrue);
     expect((captured[0]['extendedDisplaySpec'] as Map)['width'], 7680);
-    expect(captured[1]['type'], 'chat_signal');
-    expect(captured[1]['action'], 'open');
-    expect((captured[1]['candidates'] as List).length, 1);
-    expect(captured[2]['type'], 'chat_signal');
-    expect(captured[2]['action'], 'reject');
-    expect(captured[2]['reason'], 'BUSY');
   });
 
-  test('controller and host advertise remote chat in the bridge handshake', () async {
+  test('bridge handshake omits remote chat capability', () async {
     final signaling = _Signaling();
     addTearDown(signaling.dispose);
     final captured = <Map<String, dynamic>>[];
@@ -725,7 +709,7 @@ void main() {
       'bridge_candidates',
     ]);
     for (final message in captured) {
-      expect(message['transportCaps'], contains('chat-v1'));
+      expect(message['transportCaps'], isNot(contains('chat-v1')));
     }
     expect(captured[1]['transportCaps'], isNot(contains('audio-sep-v2')));
     expect(captured[2]['transportCaps'], isNot(contains('audio-sep-v2')));

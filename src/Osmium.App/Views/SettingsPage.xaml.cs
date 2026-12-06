@@ -530,7 +530,6 @@ public sealed partial class SettingsPage : Page
         SelectByTag(SharedClipboardMaxSizeCombo, Math.Clamp(s.SharedClipboardMaxSizeMb, 2, 32).ToString());
         FileTransferDefaultSwitch.IsOn = s.EnableFileTransfer;
         SelectByTag(FileTransferDirectionCombo, ((int)s.FileTransferDirection).ToString());
-        RemoteChatSwitch.IsOn = s.EnableRemoteChat;
         ShowSidebarDevicesSwitch.IsOn = s.ShowSameAccountDevicesInSidebar;
         ShowLocalDeviceSwitch.IsOn = s.ShowLocalDeviceInSidebar;
         LaunchOnStartupSwitch.IsOn = StartupHelper.IsAutoStartEnabled();
@@ -592,8 +591,6 @@ public sealed partial class SettingsPage : Page
 
         SecLocalLogsTitle.Text = LocalizationService.GetString("Set_SecLocalLogs");
         RowLocalLogs.Title = LocalizationService.GetString("Set_LocalLogsTitle");
-        RowRemoteChat.Title = LocalizationService.GetString("Set_RemoteChatTitle");
-        RowRemoteChat.Description = LocalizationService.GetString("Set_RemoteChatDesc");
         RowLocalLogs.Description = LocalizationService.GetString("Set_LocalLogsDesc");
         OpenLogDirBtn.Content = LocalizationService.GetString("Set_OpenLogDirBtn");
         ClearLogsBtn.Content = LocalizationService.GetString("Set_ClearLogsBtn");

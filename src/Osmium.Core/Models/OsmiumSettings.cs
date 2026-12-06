@@ -76,7 +76,10 @@ public enum RemoteDisplayMode
     Stretch = 1,
 
     /// <summary>One host pixel per output pixel, clipped to the surface.</summary>
-    Original = 2
+    Original = 2,
+    Fill = 3,
+    Expand = 4,
+    Tile = 5
 }
 
 public enum AppThemePreference
@@ -362,6 +365,8 @@ public sealed class OsmiumSettings
         get;
         set;
     } = RemoteDisplayMode.Fit;
+
+    public bool FullscreenBarOnLeft { get; set; }
 
     /// <summary>
     /// Local playback volume of the remote audio, in percent. It only scales
@@ -805,12 +810,6 @@ public sealed class OsmiumSettings
         get;
         set;
     } = 256;
-
-    public bool EnableRemoteChat
-    {
-        get;
-        set;
-    } = true;
 
     public bool AdvancedSettingsUnlocked
     {

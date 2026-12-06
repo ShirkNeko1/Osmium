@@ -135,12 +135,6 @@ class NativeBindings {
           int Function(Pointer<Uint8>, Pointer<Uint8>)
         >('OsmiumMobile_DeriveAudioKey');
 
-    deriveChatKey = _lib
-        .lookupFunction<
-          Int32 Function(Pointer<Uint8>, Pointer<Uint8>),
-          int Function(Pointer<Uint8>, Pointer<Uint8>)
-        >('OsmiumMobile_DeriveChatKey');
-
     createTransport = _lib
         .lookupFunction<
           Int32 Function(
@@ -529,7 +523,6 @@ class NativeBindings {
   deriveSessionMaterial;
   late final void Function(Pointer<Void>) destroyKeyPair;
   late final int Function(Pointer<Uint8>, Pointer<Uint8>) deriveAudioKey;
-  late final int Function(Pointer<Uint8>, Pointer<Uint8>) deriveChatKey;
 
   late final int Function(
     Pointer<Utf8>,

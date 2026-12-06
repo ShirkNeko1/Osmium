@@ -93,7 +93,6 @@ class OsmiumSettings {
     this.sharedClipboardEnabled = true,
     this.fileTransferEnabled = true,
     this.fileTransferDirection = FileTransferDirection.bidirectional,
-    this.enableRemoteChat = true,
     this.sessionWindowMode = SessionWindowMode.windowed,
     this.commandKeyMapping = CommandKeyMapping.ctrl,
     this.captureSystemKeys = false,
@@ -217,7 +216,6 @@ class OsmiumSettings {
   final bool sharedClipboardEnabled;
   final bool fileTransferEnabled;
   final FileTransferDirection fileTransferDirection;
-  final bool enableRemoteChat;
   final SessionWindowMode sessionWindowMode;
   final CommandKeyMapping commandKeyMapping;
 
@@ -308,7 +306,6 @@ class OsmiumSettings {
     bool? sharedClipboardEnabled,
     bool? fileTransferEnabled,
     FileTransferDirection? fileTransferDirection,
-    bool? enableRemoteChat,
     SessionWindowMode? sessionWindowMode,
     CommandKeyMapping? commandKeyMapping,
     bool? captureSystemKeys,
@@ -380,7 +377,6 @@ class OsmiumSettings {
       fileTransferEnabled: fileTransferEnabled ?? this.fileTransferEnabled,
       fileTransferDirection:
           fileTransferDirection ?? this.fileTransferDirection,
-      enableRemoteChat: enableRemoteChat ?? this.enableRemoteChat,
       sessionWindowMode: sessionWindowMode ?? this.sessionWindowMode,
       commandKeyMapping: commandKeyMapping ?? this.commandKeyMapping,
       captureSystemKeys: captureSystemKeys ?? this.captureSystemKeys,
@@ -454,7 +450,6 @@ class OsmiumSettings {
     'sharedClipboardEnabled': sharedClipboardEnabled,
     'fileTransferEnabled': fileTransferEnabled,
     'fileTransferDirection': fileTransferDirection.index,
-    'enableRemoteChat': enableRemoteChat,
     'sessionWindowMode': sessionWindowMode.index,
     'commandKeyMapping': commandKeyMapping.index,
     'captureSystemKeys': captureSystemKeys,
@@ -546,7 +541,6 @@ class OsmiumSettings {
         json['fileTransferDirection'],
         FileTransferDirection.bidirectional,
       ),
-      enableRemoteChat: json['enableRemoteChat'] != false,
       sessionWindowMode: enumAt(
         SessionWindowMode.values,
         json['sessionWindowMode'],

@@ -5,17 +5,18 @@
 
 namespace
 {
-    bool RunProbe(uint16_t droppedPerWindow, bool peerReady)
+    bool RunProbe(uint16_t droppedPerWindow, bool peerReady, bool paced = false)
     {
         using namespace osmium;
         uint64_t now = 1;
         std::optional<proto::P2pPathProbePayload> onWire;
-        return relaypath::VerifyProbe(
+        const relaypath::ProbeResult expected(paced);
+        const bool verified = relaypath::VerifyProbe(
             [&] { return now; },
             [&](const proto::P2pPathProbePayload& outgoing)
             {
-                if (outgoing.sample < relaypath::kProbeSamples &&
-                    outgoing.sample % relaypath::kSamplesPerWindow < droppedPerWindow) return;
+                if (outgoing.sample < expected.windowSize * expected.windows &&
+                    outgoing.sample % expected.windowSize < droppedPerWindow) return;
                 onWire = outgoing;
                 onWire->hdr.type = static_cast<uint8_t>(proto::AppPacketType::P2pPathProbe);
                 onWire->ready = peerReady && outgoing.ready;
@@ -29,7 +30,9 @@ namespace
                 onWire.reset();
                 return static_cast<int>(incoming.size());
             },
-            [] { return false; });
+            [] { return false; }, paced);
+        if (paced && verified) assert(now >= 3000);
+        return verified;
     }
 }
 
@@ -39,6 +42,19 @@ int main()
     assert(RunProbe(5, true));
     assert(!RunProbe(6, true));
     assert(!RunProbe(0, false));
+    assert(RunProbe(1, true, true));
+    assert(!RunProbe(2, true, true));
+    assert(!RunProbe(0, false, true));
+
+    osmium::relaypath::RelayCycleBudget cycles;
+    for (int i = 0; i < 5; ++i) assert(!cycles.RecordReturn(true));
+    assert(cycles.RecordReturn(true));
+    assert(osmium::relaypath::RelayCycleBudget{}.RecordReturn(false));
+    assert(osmium::relaypath::RetryDelayMs(15000, 0) == 15000);
+    assert(osmium::relaypath::RetryDelayMs(15000, 999) == 90000);
+    assert(osmium::relaypath::NextProbeRound(UINT16_MAX) == 1);
+    assert(osmium::relaypath::IsNewProbeRound(1, UINT16_MAX));
+    assert(!osmium::relaypath::IsNewProbeRound(UINT16_MAX, 1));
 
     constexpr uint64_t promotedAt = 1000;
     osmium::relaypath::DirectHealth loss;

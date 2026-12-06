@@ -12,7 +12,6 @@ import '../../core/models/account_models.dart';
 import '../../core/models/device_identity.dart';
 import '../../services/network/mac_announcement_service.dart';
 import '../../services/network/mac_update_service.dart';
-import '../../services/session/remote_chat_service.dart';
 import '../../services/session/remote_session_controller.dart';
 import '../../services/signaling/signaling_client.dart';
 import '../../state/app_controller.dart';
@@ -25,7 +24,6 @@ import '../quick_launch/quick_launch_page.dart';
 import '../session/remote_session_page.dart';
 import '../settings/settings_page.dart';
 import '../shared/extended_display_invite_dialog.dart';
-import '../shared/remote_chat_dialog.dart';
 import '../theme/osmium_mac_theme.dart';
 import '../widgets/osmium_dialogs.dart';
 import '../widgets/osmium_card.dart';
@@ -45,17 +43,16 @@ class MacShell extends ConsumerStatefulWidget {
 
 class _MacShellState extends ConsumerState<MacShell>
     with WidgetsBindingObserver {
+  final ScrollController _sideScrollController = ScrollController();
   ShellDestination _destination = ShellDestination.localDevice;
   bool _sessionOpen = false;
   StreamSubscription<void>? _unreachableSub;
   StreamSubscription<List<ServerAnnouncement>>? _announcementsSub;
   StreamSubscription<ExtendedDisplayInviteEvent>? _extDisplayInviteSub;
-  StreamSubscription<RemoteChatPopupEvent>? _chatPopupSub;
   final List<ServerAnnouncement> _announcementQueue = [];
   final Set<String> _queuedAnnouncementIds = {};
   bool _showingAnnouncement = false;
   bool _showingExtDisplayInvite = false;
-  bool _showingHostChat = false;
   bool _unreachableShown = false;
   bool _checkingUpdate = false;
   late final _host = ref.read(appControllerProvider).host;
@@ -74,9 +71,6 @@ class _MacShellState extends ConsumerState<MacShell>
     ) {
       unawaited(_handleExtendedDisplayInvite(invite));
     });
-    _chatPopupSub = app.remoteChat.popupRequestedStream.listen((event) {
-      unawaited(_handleHostChatPopup(event));
-    });
     _host.confirmIncoming = _confirmIncoming;
     _host.confirmPortMapping = _confirmPortMapping;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -91,49 +85,16 @@ class _MacShellState extends ConsumerState<MacShell>
 
   @override
   void dispose() {
+    _sideScrollController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _unreachableSub?.cancel();
     _announcementsSub?.cancel();
     _extDisplayInviteSub?.cancel();
-    _chatPopupSub?.cancel();
     if (_host.confirmIncoming == _confirmIncoming) _host.confirmIncoming = null;
     if (_host.confirmPortMapping == _confirmPortMapping) {
       _host.confirmPortMapping = null;
     }
     super.dispose();
-  }
-
-  Future<void> _handleHostChatPopup(RemoteChatPopupEvent event) async {
-    final app = ref.read(appControllerProvider);
-    final chat = app.remoteChat;
-    if (!mounted ||
-        !event.isLocalHost ||
-        _sessionOpen ||
-        !chat.isSessionActive ||
-        !chat.isEnabledLocally) {
-      return;
-    }
-    if (event.triggeredByPeer) {
-      await ref.read(platformBridgeProvider).showMainWindow();
-    }
-    if (!mounted ||
-        _sessionOpen ||
-        _showingHostChat ||
-        chat.isDialogOpen ||
-        !chat.isSessionActive ||
-        !chat.isEnabledLocally) {
-      return;
-    }
-    _showingHostChat = true;
-    try {
-      await showRemoteChatDialog(
-        context,
-        chatService: chat,
-        platformBridge: app.platformBridge,
-      );
-    } finally {
-      _showingHostChat = false;
-    }
   }
 
   Future<void> _handleExtendedDisplayInvite(
@@ -425,7 +386,12 @@ class _MacShellState extends ConsumerState<MacShell>
         listenable: host,
         child: MacosWindow(
           disableWallpaperTinting: widget.disableWallpaperTinting,
-          sidebar: Sidebar(
+          // Linux: macos_ui clears this region with BlendMode.clear so the
+          // macOS vibrancy layer shows through; there is no such layer here,
+          // so the sidebar is composed inside the window instead.
+          sidebar: Platform.isLinux
+              ? null
+              : Sidebar(
             decoration: widget.disableWallpaperTinting
                 ? BoxDecoration(color: MacosTheme.of(context).canvasColor)
                 : null,
@@ -446,27 +412,46 @@ class _MacShellState extends ConsumerState<MacShell>
           ),
           child: Column(
             children: [
-              Expanded(child: _buildPage()),
+              Expanded(
+                child: Platform.isLinux
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(
+                            width: 232,
+                            child: ColoredBox(
+                              color: MacosTheme.of(context).canvasColor,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const _SidebarBrand(),
+                                  Expanded(
+                                    child: _SidebarList(
+                                      scrollController: _sideScrollController,
+                                      peers: peers,
+                                      destination: _destination,
+                                      onSelect: _navigate,
+                                    ),
+                                  ),
+                                  _SidebarFooter(
+                                    destination: _destination,
+                                    onSelect: _navigate,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Container(width: 1, color: MacosTheme.of(context).dividerColor),
+                          Expanded(child: _buildPage()),
+                        ],
+                      )
+                    : _buildPage(),
+              ),
               ListenableBuilder(
-                listenable: Listenable.merge([
-                  host,
-                  ref.read(appControllerProvider).remoteChat,
-                ]),
+                listenable: host,
                 builder: (context, _) {
                   final peer = host.controllerName;
                   if (peer == null) return const SizedBox.shrink();
-                  final app = ref.read(appControllerProvider);
-                  final chat = app.remoteChat;
-                  final chatEnabled = app.settings.enableRemoteChat;
-                  final chatSupported =
-                      chat.isSessionActive && chat.isChatSupportedByPeer;
-                  final canOpenChat = chatEnabled && chatSupported;
-                  final unread = chat.unreadCount;
-                  final chatTooltip = !chatEnabled
-                      ? '已在设置中关闭远程聊天'
-                      : !chatSupported
-                      ? '对方客户端版本暂不支持远程聊天'
-                      : '打开端对端远程聊天';
                   final transfer = host.transfer;
                   return Padding(
                     padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
@@ -495,60 +480,6 @@ class _MacShellState extends ConsumerState<MacShell>
                                   : transfer.completed
                                   ? (transfer.isOutgoing ? '已发送' : '已接收')
                                   : '${(transfer.progress * 100).round()}%',
-                            ),
-                          if (host.streaming)
-                            MacosTooltip(
-                              message: chatTooltip,
-                              child: OsmiumButton(
-                                controlSize: ControlSize.regular,
-                                secondary: true,
-                                onPressed: canOpenChat
-                                    ? () {
-                                        unawaited(chat.openChat());
-                                        unawaited(
-                                          showRemoteChatDialog(
-                                            context,
-                                            chatService: chat,
-                                            platformBridge: app.platformBridge,
-                                          ),
-                                        );
-                                      }
-                                    : null,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  spacing: 5,
-                                  children: [
-                                    const Icon(
-                                      CupertinoIcons.chat_bubble_2,
-                                      size: 13,
-                                    ),
-                                    const Text('远程聊天'),
-                                    if (unread > 0)
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 5,
-                                          vertical: 1,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: OsmiumMacTheme.danger,
-                                          borderRadius: BorderRadius.circular(
-                                            999,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          unread > 99 ? '99+' : '$unread',
-                                          style: const TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFFFFFFFF),
-                                            fontFeatures:
-                                                OsmiumMacTheme.tabular,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
                             ),
                           if (host.canSendClipboard)
                             MacosTooltip(

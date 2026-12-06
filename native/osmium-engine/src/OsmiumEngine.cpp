@@ -13,6 +13,7 @@
 #include "VirtualDisplayManager.h"
 #include "HostSystemAgent.h"
 #include "HostCapture.h"
+#include "HostDisplaySettings.h"
 #include "HostPrivacyScreen.h"
 #include "HostVideoEncoder.h"
 #include "HostAudioCapture.h"
@@ -51,6 +52,8 @@ using namespace osmium;
 
 namespace
 {
+    constexpr uint8_t kWindowsPeerCaps = proto::kLocalPeerCaps | proto::kPeerCapDirectRecovery |
+                                        proto::kPeerCapSystemDisplaySettings;
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
@@ -314,6 +317,10 @@ namespace
         bool virtualMicRequested = false;
         std::string lastActionMsg;
         uint32_t lastActionSeq = 0;
+        std::optional<proto::ControlDisplaySettingsPayload> pendingDisplaySetting;
+        std::vector<std::wstring> displayGdiNames;
+        uint64_t lastDisplaySettingsPushMs = 0;
+        int32_t lastSystemDisplayIndex = -1;
         std::string fatalEndReason;
         std::wstring privacyWallpaperPath;
 
@@ -404,6 +411,76 @@ namespace
         ctx->statusCv.notify_one();
     }
 
+    void PushHostDisplaySettings(HostSessionContext* ctx, int index)
+    {
+        if ((ctx->transport->GetPeerCaps() & proto::kPeerCapSystemDisplaySettings) == 0) return;
+        displaysettings::Settings settings;
+        if (ctx->config.allowInputControl && !ctx->isExtendedDisplay && index >= 0 &&
+            static_cast<size_t>(index) < ctx->displayGdiNames.size())
+            settings = displaysettings::Read(ctx->displayGdiNames[index]);
+        std::ostringstream response;
+        auto writeList = [&response](const char* key, const std::vector<int>& values)
+        {
+            response << ",\"" << key << "\":[";
+            for (size_t i = 0; i < values.size(); ++i)
+            {
+                if (i != 0) response << ',';
+                response << values[i];
+            }
+            response << ']';
+        };
+        response << "{\"systemDisplay\":{\"index\":" << index << ",\"token\":" << settings.token
+                 << ",\"scale\":" << settings.scale << ",\"refreshRate\":" << settings.refreshRate
+                 << ",\"hdrSupported\":" << (settings.hdr.supported ? "true" : "false")
+                 << ",\"hdrEnabled\":" << (settings.hdr.enabled ? "true" : "false");
+        writeList("scales", settings.scales);
+        writeList("refreshRates", settings.refreshRates);
+        response << "}}";
+        const std::string json = response.str();
+        std::vector<uint8_t> packet(sizeof(proto::AppPacketHeader) + json.size(), 0);
+        memcpy(packet.data() + sizeof(proto::AppPacketHeader), json.data(), json.size());
+        ctx->transport->SendEncrypted(proto::AppPacketType::HostDisplaySettings, packet.data(), packet.size());
+    }
+
+    void ApplyPendingDisplaySetting(HostSessionContext* ctx)
+    {
+        std::optional<proto::ControlDisplaySettingsPayload> command;
+        {
+            std::lock_guard<std::mutex> lock(ctx->cfgMutex);
+            command.swap(ctx->pendingDisplaySetting);
+        }
+        if (!command) return;
+        std::vector<std::wstring> names;
+        HostCapture::EnumerateDisplays(&names);
+        bool applied = false;
+        const auto index = command->displayIndex;
+        if (index >= 0 && static_cast<size_t>(index) < names.size())
+        {
+            const auto settings = displaysettings::Read(names[index]);
+            bool permitted;
+            {
+                std::lock_guard<std::mutex> lock(ctx->cfgMutex);
+                permitted = ctx->config.allowInputControl && !ctx->isExtendedDisplay &&
+                            !ctx->sessionLocked && !ctx->secureDesktopActive &&
+                            ctx->activeDisplayIndex == command->displayIndex;
+            }
+            if (permitted && settings.token != 0 && settings.token == command->displayToken)
+            {
+                applied = displaysettings::Apply(settings, static_cast<displaysettings::Setting>(command->setting),
+                                                 command->value);
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(ctx->cfgMutex);
+            ctx->lastActionMsg = applied ? "DISPLAY_SETTING_UPDATED" : "DISPLAY_SETTING_FAILED";
+            ++ctx->lastActionSeq;
+        }
+        ctx->lastDisplaySettingsPushMs = 0;
+        ctx->displayCacheDirty.store(true);
+        if (applied && command->setting != static_cast<int32_t>(displaysettings::Setting::Scale))
+            ctx->reconfigNeeded.store(true);
+    }
+
     void PushHostStatusJson(HostSessionContext* ctx)
     {
         if (!ctx || !ctx->transport || ctx->stopFlag.load()) return;
@@ -412,7 +489,7 @@ namespace
         if (ctx->displayCacheDirty.exchange(false, std::memory_order_acq_rel) ||
             ctx->lastDisplayEnumMs == 0 || (nowMs - ctx->lastDisplayEnumMs) >= 10000ULL)
         {
-            ctx->cachedDisplays = HostCapture::EnumerateDisplays();
+            ctx->cachedDisplays = HostCapture::EnumerateDisplays(&ctx->displayGdiNames);
             ctx->lastDisplayEnumMs = nowMs;
         }
         if (ctx->driverCacheDirty.exchange(false, std::memory_order_acq_rel) ||
@@ -539,6 +616,13 @@ namespace
         memset(pkt.data(), 0, sizeof(proto::AppPacketHeader));
         memcpy(pkt.data() + sizeof(proto::AppPacketHeader), json.data(), json.size());
         ctx->transport->SendEncrypted(proto::AppPacketType::HostStatusJson, pkt.data(), pkt.size());
+        if (ctx->lastDisplaySettingsPushMs == 0 || activeIdx != ctx->lastSystemDisplayIndex ||
+            (nowMs - ctx->lastDisplaySettingsPushMs) >= 2000)
+        {
+            ctx->lastDisplaySettingsPushMs = nowMs;
+            ctx->lastSystemDisplayIndex = activeIdx;
+            PushHostDisplaySettings(ctx, activeIdx);
+        }
     }
 
     void HostStatusLoop(HostSessionContext* ctx)
@@ -560,6 +644,7 @@ namespace
             }
             if (ctx->stopFlag.load(std::memory_order_acquire)) break;
 
+            ApplyPendingDisplaySetting(ctx);
             const uint64_t nowMs = NowMillis();
             const bool privacyActive = ctx->privacyScreen.IsActive();
             if (ctx->statusDirty.exchange(false, std::memory_order_acq_rel) ||
@@ -2745,7 +2830,7 @@ namespace
                 else if (type == proto::AppPacketType::AuthRequest)
                 {
                     proto::AuthResponsePayload resp{};
-                    resp.hdr.flags = proto::kLocalPeerCaps | proto::kPeerCapDirectRecovery;
+                    resp.hdr.flags = kWindowsPeerCaps;
                     resp.accepted = 1;
                     resp.errorCode = 0;
                     CopyStringSafe(resp.message, sizeof(resp.message), "Authenticated");
@@ -2773,6 +2858,18 @@ namespace
                         ctx->reconfigNeeded.store(true);
                     }
                     NotifyHostStatusDirty(ctx, changed, false);
+                }
+                else if (type == proto::AppPacketType::ControlDisplaySettings &&
+                         plain.size() == sizeof(proto::ControlDisplaySettingsPayload))
+                {
+                    if (!ctx->config.allowInputControl || ctx->isExtendedDisplay ||
+                        (ctx->transport->GetPeerCaps() & proto::kPeerCapSystemDisplaySettings) == 0) continue;
+                    const auto* p = reinterpret_cast<const proto::ControlDisplaySettingsPayload*>(plain.data());
+                    {
+                        std::lock_guard<std::mutex> lock(ctx->cfgMutex);
+                        ctx->pendingDisplaySetting = *p;
+                    }
+                    NotifyHostStatusDirty(ctx);
                 }
                 else if (type == proto::AppPacketType::ControlVideoParams && plain.size() >= sizeof(
                     proto::ControlVideoParamsPayload))
@@ -3603,6 +3700,7 @@ namespace
         std::condition_variable callbackCv;
         bool hasPendingStatusJson = false;
         std::string pendingStatusJson;
+        std::string pendingDisplaySettingsJson;
         bool hasPendingCursorShape = false;
         int32_t pendingCursorShape = 32512;
         OsmiumClientCursorShapeCallback cursorShapeCallback = nullptr;
@@ -3748,6 +3846,7 @@ namespace
                 {
                     return ctx->stopFlag.load(std::memory_order_acquire) ||
                         ctx->hasPendingStatusJson ||
+                        !ctx->pendingDisplaySettingsJson.empty() ||
                         ctx->hasPendingCursorShape ||
                         !ctx->pendingAuxData.empty();
                 });
@@ -3765,6 +3864,11 @@ namespace
                     statusJson = std::move(ctx->pendingStatusJson);
                     ctx->pendingStatusJson.clear();
                     ctx->hasPendingStatusJson = false;
+                    hasStatus = true;
+                }
+                else if (!ctx->pendingDisplaySettingsJson.empty())
+                {
+                    statusJson.swap(ctx->pendingDisplaySettingsJson);
                     hasStatus = true;
                 }
                 else if (!ctx->pendingAuxData.empty())
@@ -4005,6 +4109,18 @@ namespace
                         }
                         ctx->callbackCv.notify_one();
                     }
+                }
+                else if (type == proto::AppPacketType::HostDisplaySettings &&
+                         plain.size() > sizeof(proto::AppPacketHeader) &&
+                         plain.size() <= proto::kMaxVideoChunkPayload && ctx->callbacks.onStatusJson)
+                {
+                    {
+                        std::lock_guard<std::mutex> lock(ctx->callbackMutex);
+                        ctx->pendingDisplaySettingsJson.assign(
+                            reinterpret_cast<const char*>(plain.data() + sizeof(proto::AppPacketHeader)),
+                            plain.size() - sizeof(proto::AppPacketHeader));
+                    }
+                    ctx->callbackCv.notify_one();
                 }
                 else if (type == proto::AppPacketType::HostCursorShape &&
                     plain.size() >= sizeof(proto::HostCursorShapePayload))
@@ -5397,7 +5513,7 @@ OSMIUM_API int32_t Osmium_AuthenticateClient(
     auto* t = static_cast<OsmiumTransport*>(transport);
 
     proto::AuthRequestPayload req{};
-    req.hdr.flags = proto::kLocalPeerCaps | proto::kPeerCapDirectRecovery;
+    req.hdr.flags = kWindowsPeerCaps;
     memcpy(req.authTag, authTag32, 32);
     if (requestedProfile)
     {
@@ -5480,7 +5596,7 @@ OSMIUM_API int32_t Osmium_WaitClientAuthHost(
             if (matched)
             {
                 t->SetPeerCaps(req->hdr.flags);
-                resp.hdr.flags = proto::kLocalPeerCaps | proto::kPeerCapDirectRecovery;
+                resp.hdr.flags = kWindowsPeerCaps;
                 resp.accepted = 1;
                 resp.errorCode = 0;
                 CopyStringSafe(resp.message, sizeof(resp.message), "Authenticated");
@@ -5954,6 +6070,19 @@ OSMIUM_API void Osmium_ClientSwitchDisplay(void* clientHandle, int32_t displayIn
     SendMustExecuteAction(ctx, proto::AppPacketType::ControlSwitchDisplay, &pkt, sizeof(pkt));
 }
 
+OSMIUM_API void Osmium_ClientSetHostDisplaySetting(void* clientHandle, uint32_t displayToken,
+                                                  int32_t displayIndex, int32_t setting, int32_t value)
+{
+    if (!clientHandle || displayToken == 0) return;
+    auto* ctx = static_cast<EmbeddedClientContext*>(clientHandle);
+    if (!ctx->transport || (ctx->transport->GetPeerCaps() & proto::kPeerCapSystemDisplaySettings) == 0) return;
+    proto::ControlDisplaySettingsPayload packet{};
+    packet.displayToken = displayToken;
+    packet.displayIndex = displayIndex;
+    packet.setting = setting;
+    packet.value = value;
+    SendMustExecuteAction(ctx, proto::AppPacketType::ControlDisplaySettings, &packet, sizeof(packet));
+}
 OSMIUM_API void Osmium_ClientUpdateVideoParams(
     void* clientHandle,
     int32_t targetWidth,

@@ -32,7 +32,7 @@ namespace osmium
         HostCapture() = default;
         ~HostCapture();
 
-        static std::vector<OsmiumDisplayInfo> EnumerateDisplays();
+        static std::vector<OsmiumDisplayInfo> EnumerateDisplays(std::vector<std::wstring>* gdiNames = nullptr);
 
         bool Initialize(int displayIndex, bool captureCursor, const std::wstring& targetDeviceName = L"");
         void Shutdown();

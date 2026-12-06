@@ -732,9 +732,23 @@
   <data name="Conn_VerifyingRelay" xml:space="preserve"><value>Cloud relay active, verifying access code...</value></data>
   <data name="Session_ControlCenter" xml:space="preserve"><value>Control Center</value></data>
   <data name="Session_MenuDisplay" xml:space="preserve"><value>Display</value></data>
-  <data name="Session_MenuAspect" xml:space="preserve"><value>Aspect ratio</value></data>
-  <data name="Session_AspectFit" xml:space="preserve"><value>Fit — keep the host aspect</value></data>
-  <data name="Session_AspectStretch" xml:space="preserve"><value>Stretch to fill the window</value></data>
+  <data name="Session_MenuAspect" xml:space="preserve"><value>Picture layout</value></data>
+  <data name="Session_AspectFit" xml:space="preserve"><value>Fit (show the entire screen)</value></data>
+  <data name="Session_AspectStretch" xml:space="preserve"><value>Stretch (use the entire window)</value></data>
+  <data name="Session_AspectFill" xml:space="preserve"><value>Fill (keep proportions and allow panning)</value></data>
+  <data name="Session_AspectExpand" xml:space="preserve"><value>Expand (scale up only and allow panning)</value></data>
+  <data name="Session_AspectTile" xml:space="preserve"><value>Tile (repeat at original size)</value></data>
+  <data name="Session_HostDisplaySettings" xml:space="preserve"><value>Remote Windows display settings</value></data>
+  <data name="Session_HostDisplayScale" xml:space="preserve"><value>System display scale</value></data>
+  <data name="Session_HostDisplayRefreshRate" xml:space="preserve"><value>Display refresh rate</value></data>
+  <data name="Session_HostDisplayHdr" xml:space="preserve"><value>System HDR</value></data>
+  <data name="Session_HostDisplayUpdated" xml:space="preserve"><value>Updated remote display settings</value></data>
+  <data name="Session_HostDisplayFailed" xml:space="preserve"><value>Could not change the remote display settings</value></data>
+  <data name="Session_FullscreenBarCorner" xml:space="preserve"><value>Fullscreen toolbar position</value></data>
+  <data name="Session_FullscreenBarLeft" xml:space="preserve"><value>Collapse to the top left</value></data>
+  <data name="Session_FullscreenBarRight" xml:space="preserve"><value>Collapse to the top right</value></data>
+  <data name="Session_FullscreenBarShow" xml:space="preserve"><value>Show the fullscreen toolbar</value></data>
+  <data name="Session_FullscreenBarHide" xml:space="preserve"><value>Hide the fullscreen toolbar</value></data>
   <data name="Session_AspectOriginal" xml:space="preserve"><value>Original resolution (1:1, Ctrl+drag to pan)</value></data>
   <data name="Session_AspectChanged" xml:space="preserve"><value>Aspect ratio updated</value></data>
   <data name="Session_MenuQuality" xml:space="preserve"><value>Quality</value></data>
@@ -1057,50 +1071,6 @@
   <data name="RemoteLock_DisconnectBtn" xml:space="preserve"><value>Disconnect</value></data>
   <data name="RemoteLock_ModeFull" xml:space="preserve"><value>Full Control</value></data>
   <data name="RemoteLock_ModeViewOnly" xml:space="preserve"><value>View Only</value></data>
-  <data name="RemoteLock_ChatBtn" xml:space="preserve"><value>Open Remote Chat</value></data>
-  <data name="Home_OpenChatBtn" xml:space="preserve"><value>Remote Chat</value></data>
-  <data name="Tray_OpenChat" xml:space="preserve"><value>Open Remote Chat</value></data>
-  <data name="Session_MenuChat" xml:space="preserve"><value>Remote Chat</value></data>
-  <data name="Session_MenuChatDisabled" xml:space="preserve"><value>Remote Chat (Disabled in Settings)</value></data>
-  <data name="Session_MenuChatUnsupported" xml:space="preserve"><value>Remote Chat (Unavailable on Peer)</value></data>
-  <data name="Set_RemoteChatTitle" xml:space="preserve"><value>Enable peer-to-peer remote chat</value></data>
-  <data name="Set_RemoteChatDesc" xml:space="preserve"><value>Send text, voice messages, images, videos, and files over a dedicated encrypted P2P connection. Temporary chat history is cleared when the remote session ends.</value></data>
-  <data name="Chat_WindowTitle" xml:space="preserve"><value>Remote Chat</value></data>
-  <data name="Chat_DefaultPeerName" xml:space="preserve"><value>Remote Peer</value></data>
-  <data name="Chat_PeerRoleHost" xml:space="preserve"><value>Host</value></data>
-  <data name="Chat_PeerRoleController" xml:space="preserve"><value>Controller</value></data>
-  <data name="Chat_MeShort" xml:space="preserve"><value>Me</value></data>
-  <data name="Chat_RetryConnect" xml:space="preserve"><value>Reconnect</value></data>
-  <data name="Chat_EphemeralNotice" xml:space="preserve"><value>Dedicated encrypted P2P channel — nothing is persisted and all messages are destroyed immediately when the remote session ends</value></data>
-  <data name="Chat_EmptyHint" xml:space="preserve"><value>Send text, voice notes, images, videos, and files once the dedicated P2P link connects</value></data>
-  <data name="Chat_InputPlaceholder" xml:space="preserve"><value>Type a message (Enter to send, Shift+Enter for newline, paste images or drop files)</value></data>
-  <data name="Chat_SendBtn" xml:space="preserve"><value>Send</value></data>
-  <data name="Chat_BtnFile" xml:space="preserve"><value>File</value></data>
-  <data name="Chat_BtnVideo" xml:space="preserve"><value>Video</value></data>
-  <data name="Chat_BtnImage" xml:space="preserve"><value>Image</value></data>
-  <data name="Chat_BtnVoice" xml:space="preserve"><value>Voice</value></data>
-  <data name="Chat_CancelBtn" xml:space="preserve"><value>Cancel</value></data>
-  <data name="Chat_SendVoiceBtn" xml:space="preserve"><value>Send Voice</value></data>
-  <data name="Chat_SaveAsBtn" xml:space="preserve"><value>Save As</value></data>
-  <data name="Chat_PlayVideoBtn" xml:space="preserve"><value>Play Video</value></data>
-  <data name="Chat_VoicePlaying" xml:space="preserve"><value>Playing</value></data>
-  <data name="Chat_StatusConnectedFmt" xml:space="preserve"><value>Dedicated P2P Encrypted ({0})</value></data>
-  <data name="Chat_StatusConnecting" xml:space="preserve"><value>Establishing dedicated P2P link...</value></data>
-  <data name="Chat_StatusPeerDisabled" xml:space="preserve"><value>Peer has disabled remote chat in Settings</value></data>
-  <data name="Chat_StatusUnsupported" xml:space="preserve"><value>Remote chat unavailable on peer</value></data>
-  <data name="Chat_StatusFailed" xml:space="preserve"><value>Dedicated P2P hole punch failed — click Reconnect</value></data>
-  <data name="Chat_StatusIdle" xml:space="preserve"><value>Dedicated P2P chat channel not connected</value></data>
-  <data name="Chat_StateSending" xml:space="preserve"><value>Sending</value></data>
-  <data name="Chat_StateReceiving" xml:space="preserve"><value>Receiving</value></data>
-  <data name="Chat_StateSent" xml:space="preserve"><value>Sent</value></data>
-  <data name="Chat_StateDelivered" xml:space="preserve"><value>Delivered</value></data>
-  <data name="Chat_StateFailed" xml:space="preserve"><value>Failed</value></data>
-  <data name="Chat_StateCanceled" xml:space="preserve"><value>Canceled</value></data>
-  <data name="Chat_MicFailed" xml:space="preserve"><value>Unable to access microphone; check audio input permissions</value></data>
-  <data name="Chat_FileTooLarge" xml:space="preserve"><value>File exceeds size limit (24 MB for images, 512 MB for files/videos)</value></data>
-  <data name="Chat_ErrLocalDisabled" xml:space="preserve"><value>Remote chat is disabled in Settings; enable it first</value></data>
-  <data name="Chat_ErrUnsupportedPlatform" xml:space="preserve"><value>The other device's client does not support remote chat in this session.</value></data>
-  <data name="Chat_ErrNoSession" xml:space="preserve"><value>No active remote session</value></data>
   <data name="ExtDisplay_Title" xml:space="preserve"><value>Wireless Extended Displays</value></data>
   <data name="ExtDisplay_SubtitleEmpty" xml:space="preserve"><value>Extend your Windows desktop wirelessly onto same-account phones or tablets simultaneously</value></data>
   <data name="ExtDisplay_ActiveCountFmt" xml:space="preserve"><value>{0} Extended Display(s) Active</value></data>

@@ -309,17 +309,6 @@
                 </Border>
 
                 <StackPanel HorizontalAlignment="Center" Spacing="12">
-                    <Button x:Name="BtnRemoteLockChat"
-                            HorizontalAlignment="Center"
-                            MinWidth="260"
-                            Height="46"
-                            CornerRadius="10"
-                            FontFamily="{StaticResource AppGlobalFont}"
-                            FontSize="15"
-                            FontWeight="SemiBold"
-                            Style="{StaticResource AccentButtonStyle}"
-                            Click="BtnRemoteLockChat_Click" />
-
                     <Button x:Name="BtnRemoteLockDisconnect"
                             HorizontalAlignment="Center"
                             MinWidth="260"

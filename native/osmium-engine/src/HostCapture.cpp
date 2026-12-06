@@ -1,4 +1,5 @@
 #include "HostCapture.h"
+#include "HostDisplaySettings.h"
 #include "AdvancedTuning.h"
 #include "HostSystemAgent.h"
 #include "DriverSetupHelper.h"
@@ -310,9 +311,10 @@ float4 main(float4 pos : SV_POSITION) : SV_TARGET {
         if (m_CaptureDesk) CloseDesktop(m_CaptureDesk);
     }
 
-    std::vector<OsmiumDisplayInfo> HostCapture::EnumerateDisplays()
+    std::vector<OsmiumDisplayInfo> HostCapture::EnumerateDisplays(std::vector<std::wstring>* gdiNames)
     {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (gdiNames) gdiNames->clear();
         std::vector<OsmiumDisplayInfo> result;
 
         ComPtr<IDXGIFactory1> factory;
@@ -361,6 +363,7 @@ float4 main(float4 pos : SV_POSITION) : SV_TARGET {
                                     nullptr, nullptr);
 
                 result.push_back(info);
+                if (gdiNames) gdiNames->emplace_back(desc.DeviceName);
             }
         }
 
@@ -922,14 +925,10 @@ float4 main(float4 pos : SV_POSITION) : SV_TARGET {
 
             if (_wcsicmp(srcName.viewGdiDeviceName, gdiDeviceName) == 0)
             {
-                DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO advInfo{};
-                advInfo.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
-                advInfo.header.size = sizeof(advInfo);
-                advInfo.header.adapterId = paths[i].targetInfo.adapterId;
-                advInfo.header.id = paths[i].targetInfo.id;
-                if (DisplayConfigGetDeviceInfo(&advInfo.header) == ERROR_SUCCESS)
+                const auto hdr = displaysettings::ReadHdr(paths[i].targetInfo);
+                if (hdr.known)
                 {
-                    outIsHdr = (advInfo.advancedColorEnabled != 0) && (advInfo.wideColorEnforced == 0);
+                    outIsHdr = hdr.active;
                 }
 
                 DISPLAYCONFIG_SDR_WHITE_LEVEL whiteLevel{};

@@ -1,4 +1,5 @@
 #include "AndroidAudioEngine.h"
+#include "AudioPlayoutPolicy.h"
 #include "MobileTransport.h"
 
 #include <android/log.h>
@@ -17,7 +18,6 @@ namespace osmium::mobile
 {
     namespace
     {
-        constexpr size_t kMaxJitterSlots = 24;
         constexpr int kDefaultSampleRate = 48000;
         constexpr int kDefaultFrameSamples = 960; // 20ms @ 48kHz
         constexpr int kFadeInSamples = 240;       // 5ms @ 48kHz
@@ -56,6 +56,7 @@ namespace osmium::mobile
                 m_Priming = true;
                 m_NeedFadeIn = true;
             }
+            m_DiscardRingBefore.store(m_RingWriteFrame.load(std::memory_order_acquire), std::memory_order_relaxed);
             m_PendingRingReset.store(true, std::memory_order_release);
             m_QueueCv.notify_one();
         }
@@ -93,16 +94,8 @@ namespace osmium::mobile
         const int64_t sampleOffset = static_cast<int64_t>(clientRenderTimeUs) - static_cast<int64_t>(hostCaptureTimeUs);
 
         std::lock_guard<std::mutex> sl(m_SyncMutex);
-        if (!m_HasVideoOffset || std::llabs(sampleOffset - m_VideoPresentOffsetUs) > 400000LL)
-        {
-            m_VideoPresentOffsetUs = sampleOffset;
-            m_HasVideoOffset = true;
-        }
-        else
-        {
-            m_VideoPresentOffsetUs = static_cast<int64_t>(
-                static_cast<double>(m_VideoPresentOffsetUs) * 0.92 + static_cast<double>(sampleOffset) * 0.08);
-        }
+        m_VideoPresentOffsetUs = audio::TrackVideoOffset(m_VideoPresentOffsetUs, sampleOffset, m_HasVideoOffset);
+        m_HasVideoOffset = true;
         m_LastVideoRenderUs = clientRenderTimeUs;
         if (m_HasClockOffset)
         {
@@ -345,15 +338,20 @@ namespace osmium::mobile
         auto* outI16 = static_cast<int16_t*>(audioData);
 
         uint32_t r = self->m_RingReadFrame.load(std::memory_order_relaxed);
+        const bool reset = self->m_PendingRingReset.exchange(false, std::memory_order_acq_rel);
         const uint32_t w = self->m_RingWriteFrame.load(std::memory_order_acquire);
 
-        if (self->m_PendingRingReset.exchange(false, std::memory_order_acq_rel))
+        if (reset)
         {
-            r = w;
+            const auto discardBefore = self->m_DiscardRingBefore.load(std::memory_order_relaxed);
+            if (discardBefore - r <= w - r) r = discardBefore;
             self->m_RingReadFrame.store(r, std::memory_order_release);
             self->m_FracPos = 0.0;
             self->m_HasRingPrev = false;
             self->m_PendingTrimKeepFrames.store(0, std::memory_order_relaxed);
+            self->m_FadeAnchorSample[0] = self->m_PrevOutSample[0];
+            self->m_FadeAnchorSample[1] = self->m_PrevOutSample[1];
+            self->m_CallbackFadeInLeft = 192;
         }
         else
         {
@@ -555,22 +553,17 @@ namespace osmium::mobile
 
     int AndroidAudioEngine::ComputeMinSafeRingMsLocked() const
     {
-        const double jitterMs = m_JitterUs / 1000.0;
-        const double peakMs = m_PeakExcursionUs / 1000.0;
-        return std::clamp(
-            static_cast<int>(std::ceil(std::max(jitterMs * 3.0 + 24.0, peakMs * 0.90 + 26.0))),
-            42,
-            115);
+        return audio::TargetBufferMs(m_JitterUs, m_PeakExcursionUs);
     }
 
     int AndroidAudioEngine::ComputeTargetPrimeMsLocked() const
     {
-        return std::clamp(ComputeMinSafeRingMsLocked() + 10, 48, 120);
+        return ComputeMinSafeRingMsLocked();
     }
 
     int AndroidAudioEngine::ComputeMaxFeedRingMsLocked() const
     {
-        return std::max(95, ComputeMinSafeRingMsLocked() + 50);
+        return ComputeMinSafeRingMsLocked() + 20;
     }
 
     void AndroidAudioEngine::EnsureDecodeThreadLocked()
@@ -599,12 +592,21 @@ namespace osmium::mobile
         if (m_Muted.load(std::memory_order_relaxed)) return;
 
         const uint64_t nowUs = MobileTransport::NowMicros();
+        {
+            std::lock_guard<std::mutex> sl(m_SyncMutex);
+            if (audio::Expired(captureTimeUs, nowUs, m_LastVideoRenderUs, m_VideoPresentOffsetUs,
+                m_AdaptiveMinRingUs.load(std::memory_order_relaxed))) return;
+        }
         const uint16_t sr = sampleRate > 0 ? sampleRate : kDefaultSampleRate;
         const uint8_t ch = (channels == 1 || channels == 2) ? channels : 2;
         const uint16_t sc = sampleCount > 0 ? sampleCount : kDefaultFrameSamples;
 
         {
             std::lock_guard<std::mutex> ql(m_QueueMutex);
+            const bool isStreamStart = (flags & osmium::proto::kAudioFlagStreamStart) != 0;
+            if (m_HasExpectedSeq && SeqDiff(sequence, m_ExpectedSeq) < 0 &&
+                (!isStreamStart || captureTimeUs <= m_LastCaptureUs)) return;
+            if (m_JitterMap.find(sequence) != m_JitterMap.end()) return;
             EnsureDecodeThreadLocked();
             m_LastPacketReceivedUs = nowUs;
 
@@ -621,19 +623,19 @@ namespace osmium::mobile
                     m_JitterUs += (std::min(err, 150000.0) - m_JitterUs) / 16.0;
                     if (lateUs > 0)
                     {
-                        const double clampedLate = std::min(static_cast<double>(lateUs), 160000.0);
+                        const double clampedLate = std::min(static_cast<double>(lateUs), 90000.0);
                         if (clampedLate > m_PeakExcursionUs)
                         {
                             m_PeakExcursionUs = m_PeakExcursionUs * 0.35 + clampedLate * 0.65;
                         }
                         else
                         {
-                            m_PeakExcursionUs *= 0.9985;
+                            m_PeakExcursionUs *= 0.985;
                         }
                     }
                     else
                     {
-                        m_PeakExcursionUs *= 0.9985;
+                        m_PeakExcursionUs *= 0.985;
                     }
                     m_AdaptiveMinRingUs.store(
                         static_cast<int64_t>(ComputeMinSafeRingMsLocked()) * 1000LL,
@@ -643,23 +645,21 @@ namespace osmium::mobile
                         std::memory_order_relaxed);
                 }
             }
-            m_HasLastArrival = true;
-            m_LastArrivalUs = nowUs;
-            m_LastCaptureUs = captureTimeUs;
+            if (captureTimeUs > m_LastCaptureUs)
+            {
+                m_HasLastArrival = true;
+                m_LastArrivalUs = nowUs;
+                m_LastCaptureUs = captureTimeUs;
+            }
 
-            const bool isStreamStart = (flags & osmium::proto::kAudioFlagStreamStart) != 0;
             if (isStreamStart)
             {
-                if (!m_HasExpectedSeq || SeqDiff(sequence, m_ExpectedSeq) >= 0)
-                {
-                    m_JitterMap.clear();
-                    m_ExpectedSeq = sequence;
-                    m_HasExpectedSeq = true;
-                    m_Priming = true;
-                    m_FirstArrivalUs = nowUs;
-                    m_ConsecutivePlc = 0;
-                    m_NeedFadeIn = true;
-                }
+                m_JitterMap.clear();
+                m_ExpectedSeq = sequence;
+                m_HasExpectedSeq = true;
+                m_Priming = true;
+                m_FirstArrivalUs = nowUs;
+                m_DecodeResetRequested = true;
             }
             else if (!m_HasExpectedSeq)
             {
@@ -667,21 +667,6 @@ namespace osmium::mobile
                 m_HasExpectedSeq = true;
                 m_Priming = true;
                 m_FirstArrivalUs = nowUs;
-            }
-            else if (SeqDiff(sequence, m_ExpectedSeq) < -4)
-            {
-                if (SeqDiff(sequence, m_ExpectedSeq) < -200)
-                {
-                    m_JitterMap.clear();
-                    m_ExpectedSeq = sequence;
-                    m_Priming = true;
-                    m_FirstArrivalUs = nowUs;
-                    m_NeedFadeIn = true;
-                }
-                else
-                {
-                    return;
-                }
             }
 
             // Bit-exact redundant previous-frame recovery if (sequence - 1) was lost!
@@ -692,7 +677,8 @@ namespace osmium::mobile
                 {
                     JitterSlot prevSlot;
                     prevSlot.sequence = prevSeq;
-                    prevSlot.captureTimeUs = (captureTimeUs > 20000ULL) ? (captureTimeUs - 20000ULL) : captureTimeUs;
+                    const auto durationUs = audio::FrameDurationUs(sc, sr);
+                    prevSlot.captureTimeUs = captureTimeUs > durationUs ? captureTimeUs - durationUs : captureTimeUs;
                     prevSlot.arrivalUs = nowUs;
                     prevSlot.sampleRate = sr;
                     prevSlot.channels = ch;
@@ -717,11 +703,9 @@ namespace osmium::mobile
                 m_JitterMap.emplace(sequence, std::move(slot));
             }
 
-            while (m_JitterMap.size() > kMaxJitterSlots)
+            if (audio::TrimBacklog(m_JitterMap, m_LastCaptureUs, ComputeMinSafeRingMsLocked(), m_ExpectedSeq))
             {
-                auto it = m_JitterMap.begin();
-                m_ExpectedSeq = it->first + 1;
-                m_JitterMap.erase(it);
+                m_DecodeResetRequested = true;
             }
         }
         m_QueueCv.notify_one();
@@ -764,12 +748,12 @@ namespace osmium::mobile
         const uint32_t used = w - r;
         const uint32_t rate = m_PlaySampleRate > 0 ? m_PlaySampleRate : kDefaultSampleRate;
 
-        // Hard safety cap (~450ms) only for extreme runaway; normal drift is handled smoothly by m_PlaybackRate!
-        const uint32_t hardMaxFrames = std::min<uint32_t>(kRingFrames - 4, (rate * 450U) / 1000U);
-        if (used + frameCount > hardMaxFrames)
+        const auto targetMs = static_cast<int>(m_AdaptiveMinRingUs.load(std::memory_order_relaxed) / 1000);
+        if (used + frameCount > rate * static_cast<uint32_t>(audio::BacklogWindowMs(targetMs)) / 1000)
         {
-            return;
+            m_PendingTrimKeepFrames.store(rate * static_cast<uint32_t>(targetMs) / 1000, std::memory_order_release);
         }
+        if (used + frameCount >= kRingFrames) return;
 
         float* ring = m_PcmRing.data();
         if (ch == 2)
@@ -826,129 +810,30 @@ namespace osmium::mobile
 
     void AndroidAudioEngine::UpdateAvSyncRate(uint64_t audioCaptureTimeUs, uint32_t ringFramesAvail)
     {
-        if (audioCaptureTimeUs == 0 || m_PlaySampleRate == 0) return;
+        if (!m_PlaySampleRate) return;
         UpdateHardwareLatencyEstimate();
-
         const uint64_t nowUs = MobileTransport::NowMicros();
-        const int64_t ringBufferedUs =
-            (static_cast<int64_t>(ringFramesAvail) * 1000000LL) / static_cast<int64_t>(m_PlaySampleRate);
-        const int64_t minSafeRingUs = std::clamp<int64_t>(
-            m_AdaptiveMinRingUs.load(std::memory_order_relaxed), 42000LL, 115000LL);
-        const int64_t targetRingUs = minSafeRingUs + 15000LL;
-
+        const int64_t bufferedUs = ringFramesAvail * 1'000'000LL / m_PlaySampleRate;
+        const auto targetUs = m_AdaptiveMinRingUs.load(std::memory_order_relaxed);
         int64_t targetOffsetUs = 0;
         bool haveSyncRef = false;
         {
             std::lock_guard<std::mutex> sl(m_SyncMutex);
-            const bool videoRecent = m_HasVideoOffset && (nowUs - m_LastVideoRenderUs) < 2500000ULL;
-            if (videoRecent)
+            if (audioCaptureTimeUs && m_HasVideoOffset && nowUs - m_LastVideoRenderUs < 2'500'000)
             {
                 targetOffsetUs = m_VideoPresentOffsetUs;
                 haveSyncRef = true;
             }
-            else if (m_HasClockOffset)
+            else if (audioCaptureTimeUs && m_HasClockOffset && m_HasVideoOffset)
             {
                 targetOffsetUs = m_ClockOffsetUs + m_VideoPipelineUs;
                 haveSyncRef = true;
             }
         }
-
-        double desiredRate = 1.0;
-        if (ringBufferedUs < minSafeRingUs)
-        {
-            // CRITICAL: Never speed up below the adaptive safety floor! On Android Media-mode
-            // AAudio/Bluetooth, m_HwDacLatencyUs (60-250ms) exceeds LAN video latency (~15ms),
-            // so speeding up when ring is low CANNOT make audio earlier — it only starves the
-            // ring into endless underruns. Gently slow down to silently rebuild cushion.
-            m_HighErrorStreak = 0;
-            const int64_t deficitUs = minSafeRingUs - ringBufferedUs;
-            desiredRate = std::clamp(1.0 - static_cast<double>(deficitUs) / 3000000.0, 0.988, 0.997);
-        }
-        else if (haveSyncRef)
-        {
-            const int64_t actualPlayLocalUs =
-                static_cast<int64_t>(nowUs) + ringBufferedUs + static_cast<int64_t>(m_HwDacLatencyUs);
-            const int64_t targetPlayLocalUs = static_cast<int64_t>(audioCaptureTimeUs) + targetOffsetUs;
-            const int64_t avErrorUs = actualPlayLocalUs - targetPlayLocalUs;
-
-            if (avErrorUs > 0)
-            {
-                // Only drain excess ring buffer above minSafeRingUs; never eat into the safety floor!
-                const int64_t excessRingUs = ringBufferedUs - minSafeRingUs;
-                const int64_t effectiveCatchupUs = std::min(avErrorUs, excessRingUs);
-                if (effectiveCatchupUs <= 15000LL)
-                {
-                    m_HighErrorStreak = 0;
-                    desiredRate = 1.0;
-                }
-                else if (ringBufferedUs <= targetRingUs + 120000LL)
-                {
-                    m_HighErrorStreak = 0;
-                    // Pitch-imperceptible continuous resampling (+1.2% max)
-                    desiredRate = std::clamp(
-                        1.0 + static_cast<double>(effectiveCatchupUs - 15000LL) / 4000000.0,
-                        1.0,
-                        1.012);
-                }
-                else
-                {
-                    desiredRate = std::clamp(
-                        1.0 + static_cast<double>(effectiveCatchupUs) / 3000000.0,
-                        1.005,
-                        1.022);
-                    // Only trim on genuine excessive ring backlog (>280ms), NEVER due to large HW DAC latency!
-                    if (ringBufferedUs > 280000LL)
-                    {
-                        if (++m_HighErrorStreak >= 8)
-                        {
-                            m_HighErrorStreak = 0;
-                            const uint32_t keepFrames = static_cast<uint32_t>(
-                                (targetRingUs * static_cast<int64_t>(m_PlaySampleRate)) / 1000000LL);
-                            m_PendingTrimKeepFrames.store(std::max<uint32_t>(keepFrames, 960U), std::memory_order_release);
-                            desiredRate = 1.0;
-                        }
-                    }
-                    else
-                    {
-                        m_HighErrorStreak = 0;
-                    }
-                }
-            }
-            else
-            {
-                // Audio is earlier than video (e.g., high video pipeline latency on WAN/4K):
-                // gently slow down to lock lip-sync with video while keeping ring bounded (<240ms).
-                m_HighErrorStreak = 0;
-                const int64_t earlyUs = -avErrorUs;
-                if (earlyUs <= 15000LL || ringBufferedUs >= 240000LL)
-                {
-                    desiredRate = 1.0;
-                }
-                else
-                {
-                    desiredRate = std::clamp(
-                        1.0 - static_cast<double>(earlyUs - 15000LL) / 4000000.0,
-                        0.988,
-                        1.0);
-                }
-            }
-        }
-        else
-        {
-            // Fallback gentle buffer-depth stabilization around adaptive target before clock lock
-            m_HighErrorStreak = 0;
-            const int64_t bufErrUs = ringBufferedUs - targetRingUs;
-            if (std::llabs(bufErrUs) > 15000LL)
-            {
-                desiredRate = std::clamp(1.0 + static_cast<double>(bufErrUs) / 4000000.0, 0.990, 1.010);
-            }
-        }
-
-        m_SmoothedRate = m_SmoothedRate * 0.85 + desiredRate * 0.15;
-        if (std::fabs(m_SmoothedRate - 1.0) < 0.0006 && std::fabs(desiredRate - 1.0) < 1e-6)
-        {
-            m_SmoothedRate = 1.0;
-        }
+        const int64_t mismatchUs = static_cast<int64_t>(nowUs) + bufferedUs +
+            static_cast<int64_t>(m_HwDacLatencyUs) - static_cast<int64_t>(audioCaptureTimeUs) - targetOffsetUs;
+        const double rate = audio::PlaybackRate(bufferedUs, targetUs, haveSyncRef, mismatchUs);
+        m_SmoothedRate += (rate - m_SmoothedRate) * 0.20;
         m_PlaybackRate.store(m_SmoothedRate, std::memory_order_relaxed);
     }
 
@@ -961,6 +846,19 @@ namespace osmium::mobile
         const int maxPerCh = static_cast<int>(m_DecodeScratch.size() / std::max<uint8_t>(1, ch));
         const uint32_t ringAvail =
             m_RingWriteFrame.load(std::memory_order_relaxed) - m_RingReadFrame.load(std::memory_order_acquire);
+        const auto nowUs = MobileTransport::NowMicros();
+        const auto targetUs = m_AdaptiveMinRingUs.load(std::memory_order_relaxed);
+        const auto bufferedUs = ringAvail * 1'000'000ULL / m_PlaySampleRate;
+        bool discard = false;
+        {
+            std::lock_guard<std::mutex> sl(m_SyncMutex);
+            discard = audio::Expired(slot.captureTimeUs, nowUs, m_LastVideoRenderUs, m_VideoPresentOffsetUs, targetUs);
+            if (!discard && bufferedUs > 20'000 &&
+                audio::Expired(slot.captureTimeUs, nowUs + bufferedUs, m_LastVideoRenderUs, m_VideoPresentOffsetUs, targetUs))
+            {
+                m_PendingTrimKeepFrames.store(m_PlaySampleRate / 50, std::memory_order_release);
+            }
+        }
 
         UpdateAvSyncRate(slot.captureTimeUs, ringAvail);
 
@@ -972,6 +870,11 @@ namespace osmium::mobile
             maxPerCh,
             0);
         if (decodedFrames <= 0) return;
+        if (discard)
+        {
+            m_NeedFadeIn = true;
+            return;
+        }
 
         if (m_NeedFadeIn || (slot.flags & osmium::proto::kAudioFlagStreamStart) != 0)
         {
@@ -994,7 +897,7 @@ namespace osmium::mobile
         }
 
         const uint8_t ch = m_PlayChannels.load(std::memory_order_relaxed);
-        const int plcFrames = kDefaultFrameSamples;
+        const int plcFrames = m_PlaySampleRate / 50;
         if (static_cast<int>(m_DecodeScratch.size()) < plcFrames * ch)
         {
             m_DecodeScratch.resize(static_cast<size_t>(plcFrames) * ch);
@@ -1041,7 +944,7 @@ namespace osmium::mobile
                 const uint32_t srWait = m_PlaySampleRate > 0 ? m_PlaySampleRate : kDefaultSampleRate;
                 auto canProcessNowLocked = [this, srWait]() -> bool
                 {
-                    if (m_DecodeStop ||
+                    if (m_DecodeStop || m_DecodeResetRequested ||
                         m_Muted.load(std::memory_order_acquire) ||
                         m_StreamNeedsRebuild.load(std::memory_order_acquire))
                     {
@@ -1063,7 +966,7 @@ namespace osmium::mobile
                             m_RingWriteFrame.load(std::memory_order_relaxed) -
                             m_RingReadFrame.load(std::memory_order_acquire);
                         const int rms = static_cast<int>((static_cast<uint64_t>(rf) * 1000ULL) / srWait);
-                        return (rms <= ComputeMaxFeedRingMsLocked()) || (m_JitterMap.size() > 4);
+                        return rms < ComputeMaxFeedRingMsLocked();
                     }
                     if (!m_JitterMap.empty())
                     {
@@ -1084,10 +987,21 @@ namespace osmium::mobile
 
                 if (m_DecodeStop) break;
 
+                if (m_DecodeResetRequested)
+                {
+                    m_DecodeResetRequested = false;
+                    m_DiscardRingBefore.store(m_RingWriteFrame.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    m_PendingRingReset.store(true, std::memory_order_release);
+                    if (m_Decoder) opus_decoder_ctl(m_Decoder, OPUS_RESET_STATE);
+                    m_NeedFadeIn = true;
+                    m_ConsecutivePlc = 0;
+                    m_EmptyBridgePlc = 0;
+                }
+
                 if (m_HadUnderrun.exchange(false, std::memory_order_acq_rel))
                 {
                     // Self-heal: bump peak-excursion cushion on any real mid-stream underrun
-                    m_PeakExcursionUs = std::min(160000.0, m_PeakExcursionUs + 25000.0);
+                    m_PeakExcursionUs = std::min(90000.0, m_PeakExcursionUs + 16000.0);
                     m_AdaptiveMinRingUs.store(
                         static_cast<int64_t>(ComputeMinSafeRingMsLocked()) * 1000LL,
                         std::memory_order_relaxed);
@@ -1176,7 +1090,7 @@ namespace osmium::mobile
                             auto exactIt = m_JitterMap.find(m_ExpectedSeq);
                             if (exactIt != m_JitterMap.end())
                             {
-                                if (ringMs <= maxFeedRingMs || m_JitterMap.size() > 4)
+                                if (ringMs < maxFeedRingMs)
                                 {
                                     toDecode = std::move(exactIt->second);
                                     m_JitterMap.erase(exactIt);
@@ -1226,8 +1140,6 @@ namespace osmium::mobile
                             }
                             else
                             {
-                                // Jitter map empty (Wi-Fi stall or talkspurt pause):
-                                // NEVER advance m_ExpectedSeq or discard late packets before a newer seq arrives!
                                 if (m_LastFramePopUs > 0 && (nowUs - m_LastFramePopUs) > 350000ULL)
                                 {
                                     m_HasExpectedSeq = false;
@@ -1237,12 +1149,15 @@ namespace osmium::mobile
                                     m_NeedFadeIn = true;
                                     m_StreamActiveForUnderrun.store(false, std::memory_order_relaxed);
                                 }
-                                else if (ringMs < 12 &&
-                                         m_EmptyBridgePlc < 2 &&
+                                else if (ringMs < 14 &&
+                                         m_EmptyBridgePlc < 3 &&
                                          m_LastFramePopUs > 0 &&
-                                         (nowUs - m_LastFramePopUs) >= 34000ULL)
+                                         (nowUs - m_LastFramePopUs) >= audio::kFrameUs)
                                 {
                                     m_EmptyBridgePlc++;
+                                    m_ExpectedSeq++;
+                                    m_StatsExpected++;
+                                    m_StatsLost++;
                                     m_LastFramePopUs = nowUs;
                                     doPlc = true;
                                 }

@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
@@ -9,7 +10,6 @@ import '../../core/models/device_identity.dart';
 import '../../services/session/host_session_controller.dart';
 import '../../services/signaling/signaling_client.dart';
 import '../../state/app_controller.dart';
-import '../shared/remote_chat_dialog.dart';
 import '../shell/shell_scope.dart';
 import '../theme/osmium_mac_theme.dart';
 import '../widgets/glass_focus.dart';
@@ -144,23 +144,12 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
           ),
         ),
         ListenableBuilder(
-          listenable: Listenable.merge([host, app.remoteChat]),
+          listenable: host,
           builder: (context, _) {
             final request = host.controllerRequest;
             if (!host.streaming || request == null) {
               return const SizedBox.shrink();
             }
-            final chat = app.remoteChat;
-            final chatEnabled = app.settings.enableRemoteChat;
-            final chatSupported =
-                chat.isSessionActive && chat.isChatSupportedByPeer;
-            final canOpenChat = chatEnabled && chatSupported;
-            final unread = chat.unreadCount;
-            final chatTooltip = !chatEnabled
-                ? '已在设置中关闭远程聊天'
-                : !chatSupported
-                ? '对方客户端版本暂不支持远程聊天'
-                : '打开端对端远程聊天';
             final canBlock =
                 app.isLoggedIn &&
                 (request.controllerUserId ?? '').isNotEmpty &&
@@ -189,52 +178,6 @@ class _LocalDevicePageState extends ConsumerState<LocalDevicePage> {
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                  MacosTooltip(
-                    message: chatTooltip,
-                    child: OsmiumButton(
-                      secondary: true,
-                      onPressed: canOpenChat
-                          ? () {
-                              unawaited(chat.openChat());
-                              unawaited(
-                                showRemoteChatDialog(
-                                  context,
-                                  chatService: chat,
-                                  platformBridge: app.platformBridge,
-                                ),
-                              );
-                            }
-                          : null,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 6,
-                        children: [
-                          const Icon(CupertinoIcons.chat_bubble_2, size: 14),
-                          const Text('远程聊天'),
-                          if (unread > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: OsmiumMacTheme.danger,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                unread > 99 ? '99+' : '$unread',
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFFFFFFFF),
-                                  fontFeatures: OsmiumMacTheme.tabular,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
                     ),
                   ),
                   OsmiumButton(
@@ -472,6 +415,9 @@ class _ExtendedDisplayCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Virtual extended displays are a macOS feature; showing the macOS copy on
+    // Linux only confuses the user, so the card is omitted there.
+    if (Platform.isLinux) return const SizedBox.shrink();
     final active = host.activeExtendedDisplays;
     final supported = host.isVirtualDisplaySupported;
     final secondary = OsmiumMacTheme.secondaryText(context);

@@ -3,8 +3,10 @@
 #include "OsmiumProtocol.h"
 
 #include <array>
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 namespace osmium::relaypath
@@ -16,35 +18,81 @@ namespace osmium::relaypath
     constexpr uint64_t kReadyHoldMs = 180;
     constexpr uint64_t kStandbyKeepaliveMs = 600;
     constexpr uint64_t kStandbyFreshMs = 3000;
+    constexpr uint64_t kDirectStandbyKeepaliveMs = 900;
+    constexpr unsigned kMaxRelayCycles = 6;
+
+    struct RelayCycleBudget
+    {
+        bool RecordReturn(bool persistent)
+        {
+            return !persistent || ++completed >= kMaxRelayCycles;
+        }
+
+        unsigned completed = 0;
+    };
+
+    inline int RetryDelayMs(int intervalMs, unsigned failures)
+    {
+        const int base = std::clamp(intervalMs, 10000, 180000);
+        return (std::min)((std::max)(base, 90000), base * (1 << (std::min)(failures, 3U)));
+    }
+
+    inline uint16_t NextProbeRound(uint16_t previous)
+    {
+        return previous == UINT16_MAX ? 1 : static_cast<uint16_t>(previous + 1);
+    }
+
+    inline bool IsNewProbeRound(uint16_t received, uint16_t current)
+    {
+        return received != 0 && (current == 0 ||
+            (received != current && static_cast<uint16_t>(received - current) < 0x8000));
+    }
+
+    inline std::mutex& BackgroundPunchMutex(proto::PeerRole role)
+    {
+        static std::mutex client;
+        static std::mutex host;
+        return role == proto::PeerRole::Host ? host : client;
+    }
 
     static_assert(sizeof(proto::P2pPathProbePayload) + sizeof(proto::EncryptedFrameHeader) + 48 <= 1200);
 
     struct ProbeResult
     {
+        explicit ProbeResult(bool paced = false)
+            : windowSize(paced ? 20 : kSamplesPerWindow), windows(paced ? 3 : 2) {}
+
         void Record(uint16_t sample, bool peerReady)
         {
-            if (sample < kProbeSamples && !received[sample])
+            const uint16_t total = windowSize * windows;
+            if (sample < total && !received[sample])
             {
                 received[sample] = true;
-                ++counts[sample / kSamplesPerWindow];
+                ++counts[sample / windowSize];
             }
-            endSeen |= sample >= kProbeSamples;
+            endSeen |= sample >= total;
             peerPassed |= peerReady;
         }
 
-        bool Passed() const { return endSeen && counts[0] >= 95 && counts[1] >= 95; }
+        bool Passed() const
+        {
+            return endSeen && std::all_of(counts.begin(), counts.begin() + windows,
+                [&](uint16_t count) { return count * 100 >= windowSize * 95; });
+        }
 
+        const uint16_t windowSize;
+        const uint16_t windows;
         std::array<bool, kProbeSamples> received{};
-        std::array<uint16_t, 2> counts{};
+        std::array<uint16_t, 3> counts{};
         bool endSeen = false;
         bool peerPassed = false;
     };
 
     template <typename Clock, typename Send, typename Receive, typename Cancelled>
-    bool VerifyProbe(Clock nowMs, Send send, Receive receive, Cancelled cancelled)
+    bool VerifyProbe(Clock nowMs, Send send, Receive receive, Cancelled cancelled, bool paced = false)
     {
-        const uint64_t deadline = nowMs() + kProbeTimeoutMs;
-        ProbeResult result;
+        const uint64_t deadline = nowMs() + (paced ? 5200 : kProbeTimeoutMs);
+        ProbeResult result(paced);
         uint64_t nextSend = 0;
         uint64_t bothReadyAt = 0;
         proto::P2pPathProbePayload packet{};
@@ -64,7 +112,7 @@ namespace osmium::relaypath
                 packet.ready = result.Passed();
                 send(packet);
                 ++packet.sample;
-                nextSend = now + kProbeSpacingMs;
+                nextSend = now + (paced ? 50 : kProbeSpacingMs);
             }
             const int n = receive(received);
             if (n < 0) return false;
@@ -75,6 +123,46 @@ namespace osmium::relaypath
                 std::memcpy(&sample, received.data(), sizeof(sample));
                 result.Record(sample.sample, sample.ready != 0);
             }
+        }
+        return false;
+    }
+
+    template <typename Clock, typename Send, typename Receive, typename WantsSwitch, typename Active, typename Report>
+    bool HoldDirectStandby(Clock nowMs, Send send, Receive receive, WantsSwitch wantsSwitch, Active active,
+                           Report reportFresh)
+    {
+        uint64_t lastRx = nowMs(), nextSend = 0, bothReadyAt = 0, peerReadyAt = 0;
+        bool ready = false;
+        std::vector<uint8_t> received;
+        while (active())
+        {
+            const uint64_t now = nowMs();
+            if (now - lastRx >= kStandbyFreshMs) return false;
+            if (!ready && (wantsSwitch() || peerReadyAt != 0))
+            {
+                ready = true;
+                nextSend = 0;
+            }
+            if (ready && peerReadyAt != 0 && now - peerReadyAt < 250)
+            {
+                if (bothReadyAt == 0) bothReadyAt = now;
+                if (now - bothReadyAt >= 300) return true;
+            }
+            else bothReadyAt = 0;
+            if (now >= nextSend)
+            {
+                send(ready);
+                nextSend = now + (ready ? 60 : kDirectStandbyKeepaliveMs);
+            }
+            const int size = receive(received);
+            if (size < 0) return false;
+            if (received.size() != sizeof(proto::P2pStandbyPayload) || size == 0 ||
+                received[0] != static_cast<uint8_t>(proto::AppPacketType::P2pPathProbe)) continue;
+            proto::P2pStandbyPayload packet{};
+            std::memcpy(&packet, received.data(), sizeof(packet));
+            lastRx = nowMs();
+            reportFresh(lastRx);
+            peerReadyAt = packet.ready ? lastRx : 0;
         }
         return false;
     }

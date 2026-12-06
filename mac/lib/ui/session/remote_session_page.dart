@@ -12,10 +12,8 @@ import 'package:macos_ui/macos_ui.dart';
 import '../../core/models/host_status.dart';
 import '../../core/models/osmium_settings.dart';
 import '../../core/models/remote_session_profile.dart';
-import '../../services/session/remote_chat_service.dart';
 import '../../services/session/remote_session_controller.dart';
 import '../../state/app_controller.dart';
-import '../shared/remote_chat_dialog.dart';
 import '../theme/osmium_mac_theme.dart';
 import '../widgets/osmium_card.dart';
 import '../widgets/osmium_dialogs.dart';
@@ -46,8 +44,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   double _scrollX = 0;
   double _scrollY = 0;
   String? _shownToast;
-  StreamSubscription<RemoteChatPopupEvent>? _chatPopupSub;
-  bool _chatDialogOpen = false;
 
   @override
   void initState() {
@@ -61,7 +57,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
                 engine: ref.read(osmiumEngineProvider),
                 platformBridge: ref.read(platformBridgeProvider),
                 signaling: app.signaling,
-                chatService: app.remoteChat,
                 initialSettings: profile.apply(app.settings),
                 profile: profile,
                 onProfileChanged: (p) => app.saveSessionProfile(deviceId, p),
@@ -93,15 +88,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       onHide: _loseFocus,
       onResume: () => _session.setWindowFocused(true),
     );
-    _chatPopupSub = app.remoteChat.popupRequestedStream.listen((event) {
-      if (!mounted ||
-          _closing ||
-          _session.isExtendedDisplay ||
-          event.isLocalHost) {
-        return;
-      }
-      unawaited(_openChatDialog());
-    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || _closing) return;
       final bridge = _session.platformBridge;
@@ -175,53 +161,8 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     if (mounted) Navigator.of(context).pop();
   }
 
-  Future<void> _openChatDialog() async {
-    final app = ref.read(appControllerProvider);
-    final chat = app.remoteChat;
-    if (!mounted ||
-        _closing ||
-        _chatDialogOpen ||
-        chat.isDialogOpen ||
-        _session.isExtendedDisplay ||
-        !chat.isSessionActive ||
-        !chat.isEnabledLocally) {
-      return;
-    }
-    _releaseInput();
-    if (_session.pointerCaptureActive) {
-      await _session.togglePointerCapture();
-    }
-    if (!mounted || _closing || _chatDialogOpen || chat.isDialogOpen) return;
-    _chatDialogOpen = true;
-    try {
-      await showRemoteChatDialog(
-        context,
-        chatService: chat,
-        platformBridge: app.platformBridge,
-      );
-    } finally {
-      _chatDialogOpen = false;
-    }
-  }
-
-  Future<void> _triggerOpenChat() async {
-    final app = ref.read(appControllerProvider);
-    final chat = app.remoteChat;
-    if (!app.settings.enableRemoteChat) {
-      OsmiumToast.show(context, '已在设置中关闭远程聊天');
-      return;
-    }
-    if (!chat.isChatSupportedByPeer) {
-      OsmiumToast.show(context, '对方客户端版本暂不支持远程聊天');
-      return;
-    }
-    unawaited(chat.openChat());
-    await _openChatDialog();
-  }
-
   @override
   void dispose() {
-    unawaited(_chatPopupSub?.cancel());
     _lifecycle.dispose();
     _focus.dispose();
     _session.removeListener(_onSessionChanged);
@@ -555,16 +496,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
           ),
         if (!isExtended) ...[
           _item('工具', null),
-          _item(
-            app.remoteChat.unreadCount > 0
-                ? '远程聊天 (${app.remoteChat.unreadCount})'
-                : '远程聊天',
-            app.settings.enableRemoteChat &&
-                    app.remoteChat.isSessionActive &&
-                    app.remoteChat.isChatSupportedByPeer
-                ? () => unawaited(_triggerOpenChat())
-                : null,
-          ),
           if (status.allowPrivacyScreen)
             _item(
               status.privacyScreenActive ? '关闭隐私屏' : '开启隐私屏',
@@ -698,10 +629,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
             ),
             const SizedBox(width: 8),
           ],
-          if (streaming && !isExtended) ...[
-            _buildChatToolbarButton(app),
-            const SizedBox(width: 8),
-          ],
           Builder(
             builder: (buttonContext) => OsmiumButton(
               secondary: true,
@@ -726,52 +653,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildChatToolbarButton(AppController app) {
-    final chat = app.remoteChat;
-    final enabled = app.settings.enableRemoteChat;
-    final supported = chat.isSessionActive && chat.isChatSupportedByPeer;
-    final canOpen = enabled && supported;
-    final unread = chat.unreadCount;
-    final tooltip = !enabled
-        ? '已在设置中关闭远程聊天'
-        : !supported
-        ? '对方客户端版本暂不支持远程聊天'
-        : '打开端对端远程聊天';
-
-    return MacosTooltip(
-      message: tooltip,
-      child: OsmiumButton(
-        secondary: true,
-        onPressed: canOpen ? () => unawaited(_triggerOpenChat()) : null,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 6,
-          children: [
-            const Icon(CupertinoIcons.chat_bubble_2, size: 14),
-            const Text('远程聊天'),
-            if (unread > 0)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(
-                  color: OsmiumMacTheme.danger,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  unread > 99 ? '99+' : '$unread',
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFFFFFFFF),
-                    fontFeatures: OsmiumMacTheme.tabular,
-                  ),
-                ),
-              ),
-          ],
-        ),
       ),
     );
   }
@@ -848,10 +729,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
         children: [
           if (!_fullScreen)
             ListenableBuilder(
-              listenable: Listenable.merge([
-                _session,
-                ref.read(appControllerProvider).remoteChat,
-              ]),
+              listenable: _session,
               builder: (_, _) => _toolbar(),
             ),
           Expanded(
@@ -909,10 +787,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
                       onExit: (_) => setState(() => _showToolbar = false),
                       child: _showToolbar
                           ? ListenableBuilder(
-                              listenable: Listenable.merge([
-                                _session,
-                                ref.read(appControllerProvider).remoteChat,
-                              ]),
+                              listenable: _session,
                               builder: (_, _) => _toolbar(),
                             )
                           : const SizedBox(height: 10),

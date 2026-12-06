@@ -123,6 +123,7 @@ namespace osmium::mobile
         int m_ConsecutivePlc = 0;
         int m_EmptyBridgePlc = 0;
         bool m_NeedFadeIn = true;
+        bool m_DecodeResetRequested = false;
         bool m_DecodeStop = false;
         std::thread m_DecodeThread;
 
@@ -153,7 +154,6 @@ namespace osmium::mobile
         double m_HwDacLatencyUs = 45000.0;
         uint64_t m_LastHwTimestampQueryUs = 0;
         double m_SmoothedRate = 1.0;
-        int m_HighErrorStreak = 0;
 
         OpusDecoder* m_Decoder = nullptr;
         AAudioStream* m_PlayStream = nullptr;
@@ -165,6 +165,7 @@ namespace osmium::mobile
         std::atomic<bool> m_StreamNeedsRebuild{false};
         std::atomic<double> m_PlaybackRate{1.0};
         std::atomic<bool> m_PendingRingReset{false};
+        std::atomic<uint32_t> m_DiscardRingBefore{0};
         std::atomic<uint32_t> m_PendingTrimKeepFrames{0};
         std::atomic<bool> m_StreamActiveForUnderrun{false};
         std::atomic<bool> m_HadUnderrun{false};

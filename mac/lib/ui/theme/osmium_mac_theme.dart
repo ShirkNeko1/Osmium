@@ -18,14 +18,22 @@ class OsmiumMacTheme {
   static const double cardRadius = 10;
   static const double rowMinHeight = 52;
 
+  /// Window backdrop. macos_ui normally gets this from the macOS vibrancy
+  /// layer; Linux has none, so the colour must be explicit or the sidebar and
+  /// window chrome render on black.
+  static const windowBackdropLight = Color(0xFFF2F2F7);
+  static const windowBackdropDark = Color(0xFF1E1E1E);
+
   static MacosThemeData light() => MacosThemeData.light().copyWith(
     primaryColor: brandLight,
     accentColor: AccentColor.blue,
+    canvasColor: windowBackdropLight,
   );
 
   static MacosThemeData dark() => MacosThemeData.dark().copyWith(
     primaryColor: brandDark,
     accentColor: AccentColor.blue,
+    canvasColor: windowBackdropDark,
   );
 
   static bool isDark(BuildContext context) =>

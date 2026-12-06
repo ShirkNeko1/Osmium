@@ -64,6 +64,7 @@ namespace osmium
         int ComputeMinSafeQueuedMsLocked() const;
         int ComputeTargetPrimeMsLocked() const;
         int ComputeMaxFeedQueuedMsLocked() const;
+        int QueuedAudioMs(int bytes) const;
         void WorkerLoop();
         void DecodeAndQueueSlot(const JitterSlot& slot);
         void ConcealMissingFrame();
@@ -123,7 +124,7 @@ namespace osmium
         int64_t m_VideoPipelineUs = 25000;
         uint64_t m_LastVideoRenderUs = 0;
         float m_CurrentFreqRatio = 1.0f;
-        int m_HighErrorStreak = 0;
+        int64_t m_DeviceLatencyUs = 15000;
 
         std::thread m_WorkerThread;
         std::mutex m_LifecycleMutex;

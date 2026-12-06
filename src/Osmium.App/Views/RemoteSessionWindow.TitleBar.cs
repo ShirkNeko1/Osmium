@@ -54,7 +54,7 @@ public sealed partial class RemoteSessionWindow : Window
 
         if (same)
         {
-            if (MenuSubDisplay.Items.Count == 0)
+            if (MenuSubDisplay.Items.IndexOf(HostDisplaySettingsSeparator) == 0)
             {
                 RebuildDisplayMenuItems();
             }
@@ -201,10 +201,12 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void RebuildDisplayMenuItems()
     {
-        MenuSubDisplay.Items.Clear();
+        var items = MenuSubDisplay.Items;
+        while (items.IndexOf(HostDisplaySettingsSeparator) > 0)
+            items.RemoveAt(0);
         if (_renderedTabs.Count == 0)
         {
-            MenuSubDisplay.Items.Add(new MenuFlyoutItem
+            items.Insert(0, new MenuFlyoutItem
             {
                 Text = LocalizationService.GetString("Session_NoDisplays"),
                 IsEnabled = false
@@ -229,7 +231,7 @@ public sealed partial class RemoteSessionWindow : Window
                 IsChecked = d.Index == activeIdx
             };
             item.Click += DisplayMenuItem_Click;
-            MenuSubDisplay.Items.Add(item);
+            items.Insert(items.IndexOf(HostDisplaySettingsSeparator), item);
         }
     }
 

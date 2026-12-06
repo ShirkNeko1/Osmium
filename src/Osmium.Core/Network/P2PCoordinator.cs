@@ -61,8 +61,22 @@ public sealed class HostStatusDisplayDto
     } = string.Empty;
 }
 
+public sealed class HostSystemDisplayDto
+{
+    [JsonPropertyName("index")] public int Index { get; set; }
+    [JsonPropertyName("token")] public uint Token { get; set; }
+    [JsonPropertyName("scale")] public int Scale { get; set; }
+    [JsonPropertyName("scales")] public int[] Scales { get; set; } = [];
+    [JsonPropertyName("refreshRate")] public int RefreshRate { get; set; }
+    [JsonPropertyName("refreshRates")] public int[] RefreshRates { get; set; } = [];
+    [JsonPropertyName("hdrSupported")] public bool HdrSupported { get; set; }
+    [JsonPropertyName("hdrEnabled")] public bool HdrEnabled { get; set; }
+}
+
 public sealed class HostSessionStatusDto
 {
+    [JsonPropertyName("systemDisplay")] public HostSystemDisplayDto? SystemDisplay { get; set; }
+
     [JsonPropertyName("transportRoute")]
     public int TransportRoute { get; set; }
 
@@ -320,12 +334,6 @@ public sealed class RemoteSessionLaunchArgs
 
     public bool Encrypted { get; init; }
 
-    public bool ChatSupported
-    {
-        get;
-        init;
-    }
-
     public Action<IntPtr>? OnClientHandleReady
     {
         get;
@@ -395,31 +403,6 @@ public sealed class HostSessionActiveInfo
         init;
     }
 
-    public bool ChatSupported
-    {
-        get;
-        init;
-    }
-}
-
-public sealed class RemoteChatSessionContext
-{
-    public required string SessionId { get; init; }
-    public required bool IsHost { get; init; }
-    public required string PeerDeviceId { get; init; }
-    public required string PeerName { get; init; }
-    public required bool ChatSupported { get; init; }
-    public required byte[] ChatSessionToken16 { get; init; }
-    public required byte[] ChatAesKey32 { get; init; }
-    public string StunHost { get; init; } = string.Empty;
-    public ushort StunPort { get; init; }
-    public bool SamePublicNetwork { get; init; }
-
-    public void ZeroKeys()
-    {
-        CryptographicOperations.ZeroMemory(ChatSessionToken16);
-        CryptographicOperations.ZeroMemory(ChatAesKey32);
-    }
 }
 
 /// <summary>
@@ -450,7 +433,8 @@ public sealed partial class P2PCoordinator : IDisposable
         public required string SessionId { get; init; }
         public required string TargetDeviceId { get; init; }
         public bool Established { get; set; }
-        public bool DirectRoute { get; set; }
+        public IntPtr Transport { get; set; }
+        public bool DirectRoute => Transport != IntPtr.Zero && NativeMethods.Osmium_GetTransportRoute(Transport) is >= 1 and <= 3;
         public bool PeerEnded { get; set; }
     }
 
@@ -552,130 +536,6 @@ public sealed partial class P2PCoordinator : IDisposable
     public event Action<string, string>? ClientSessionEnded;
     public event Action<int>? ConnectCooldownChanged;
     public event Action? RemoteSessionStateChanged;
-    public event Action<RemoteChatSessionContext?>? RemoteChatContextChanged;
-
-    private readonly object _chatCtxLock = new();
-    private readonly Dictionary<string, RemoteChatSessionContext> _chatContexts = new(StringComparer.Ordinal);
-    private string? _activeChatSessionId;
-
-    public RemoteChatSessionContext? ActiveChatContext
-    {
-        get
-        {
-            lock (_chatCtxLock)
-            {
-                if (string.IsNullOrEmpty(_activeChatSessionId)) return null;
-                return _chatContexts.TryGetValue(_activeChatSessionId, out var ctx) ? ctx : null;
-            }
-        }
-    }
-
-    // Chat contexts are kept per session so a second session cannot silently take over an open
-    // chat. The service (and the chat window) binds to one session at a time; that binding only
-    // moves when the user opens chat from another session window.
-    private void SetActiveChatContext(RemoteChatSessionContext? context)
-    {
-        if (context == null)
-        {
-            ClearActiveChatContext(null);
-            return;
-        }
-
-        RemoteChatSessionContext? adopt = null;
-        lock (_chatCtxLock)
-        {
-            if (_chatContexts.TryGetValue(context.SessionId, out var existing) &&
-                !ReferenceEquals(existing, context))
-            {
-                existing.ZeroKeys();
-            }
-
-            _chatContexts[context.SessionId] = context;
-            if (string.IsNullOrEmpty(_activeChatSessionId))
-            {
-                _activeChatSessionId = context.SessionId;
-                adopt = context;
-            }
-        }
-
-        // Only the first session adopts the service; later sessions stay available without
-        // hijacking the conversation that is already open.
-        if (adopt != null)
-        {
-            RemoteChatContextChanged?.Invoke(adopt);
-        }
-    }
-
-    private void ClearActiveChatContext(string? sessionId)
-    {
-        RemoteChatSessionContext? cleared = null;
-        bool wasActive = false;
-        lock (_chatCtxLock)
-        {
-            if (string.IsNullOrEmpty(sessionId))
-            {
-                foreach (var ctx in _chatContexts.Values) ctx.ZeroKeys();
-                _chatContexts.Clear();
-                _activeChatSessionId = null;
-                wasActive = true;
-            }
-            else if (_chatContexts.Remove(sessionId, out var removed))
-            {
-                cleared = removed;
-                if (string.Equals(_activeChatSessionId, sessionId, StringComparison.Ordinal))
-                {
-                    _activeChatSessionId = null;
-                    wasActive = true;
-                }
-            }
-        }
-
-        if (cleared != null && !wasActive)
-        {
-            cleared.ZeroKeys();
-        }
-
-        if (wasActive)
-        {
-            cleared?.ZeroKeys();
-            RemoteChatContextChanged?.Invoke(null);
-        }
-    }
-
-    /// <summary>
-    /// Points the chat service at the session the user opened chat from. Returns false when that
-    /// session has no chat context (unsupported or already gone).
-    /// </summary>
-    public bool BindChatContext(string sessionId)
-    {
-        RemoteChatSessionContext? target = null;
-        bool changed = false;
-        lock (_chatCtxLock)
-        {
-            if (string.IsNullOrEmpty(sessionId) || !_chatContexts.TryGetValue(sessionId, out target)) return false;
-            if (!string.Equals(_activeChatSessionId, sessionId, StringComparison.Ordinal))
-            {
-                _activeChatSessionId = sessionId;
-                changed = true;
-            }
-        }
-
-        if (changed)
-        {
-            RemoteChatContextChanged?.Invoke(target);
-        }
-
-        return true;
-    }
-
-    public RemoteChatSessionContext? GetChatContext(string sessionId)
-    {
-        lock (_chatCtxLock)
-        {
-            return !string.IsNullOrEmpty(sessionId) && _chatContexts.TryGetValue(sessionId, out var ctx) ? ctx : null;
-        }
-    }
-
     public bool HasActiveHostPipeline => _activeHostHandle != IntPtr.Zero;
     public bool IsHostStreaming => _activeHostHandle != IntPtr.Zero && _hostSessionEstablished;
     public bool IsHostViewOnly => _hostViewOnlySession;
@@ -997,24 +857,6 @@ public sealed partial class P2PCoordinator : IDisposable
         return hmac.ComputeHash(Encoding.ASCII.GetBytes("OSM2-AUDIO-KEY"));
     }
 
-    private static byte[] DeriveChatSessionToken(byte[] sessionToken16)
-    {
-        byte[] tok = (byte[])sessionToken16.Clone();
-        if (tok.Length >= 16)
-        {
-            tok[15] ^= 0x5C;
-            tok[14] ^= 0x3A;
-        }
-
-        return tok;
-    }
-
-    private static byte[] DeriveChatAesKey(byte[] sessionAesKey32)
-    {
-        using var hmac = new HMACSHA256(sessionAesKey32);
-        return hmac.ComputeHash(Encoding.ASCII.GetBytes("OSM2-CHAT-KEY"));
-    }
-
     private static byte[] ComputeAccessAuthTag(
         string accessCode,
         byte[] sessionToken16,
@@ -1262,7 +1104,6 @@ public sealed partial class P2PCoordinator : IDisposable
                 SessionId = sessionId,
                 TargetDeviceId = normalizedTarget,
                 Established = false,
-                DirectRoute = false,
                 PeerEnded = false
             };
             firstClientSession = _clientSessions.Count == 1;
@@ -1322,7 +1163,6 @@ public sealed partial class P2PCoordinator : IDisposable
             _signaling.ConnectRejected += OnReject;
 
             byte[]? aesKey = null;
-            byte[]? chatAesKey = null;
             byte[]? authTag = null;
             try
             {
@@ -2106,10 +1946,6 @@ public sealed partial class P2PCoordinator : IDisposable
                         _log.Warn($"Connection method {connectionMode} forbids the relay fallback after a failed direct handshake");
                     }
 
-                    if (authRes == 1 && bridge.ChatSupported)
-                    {
-                        chatAesKey = DeriveChatAesKey(aesKey);
-                    }
                 }
                 finally
                 {
@@ -2157,21 +1993,17 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
                 ReportStage(Tr("Conn_Starting", "Starting remote desktop..."));
 
-                if (transportRoute != 4 && !relayOnly)
+                if (transportRoute != 4 && !relayOnly && punchEnabled)
                 {
                     var (recoveryStunHost, recoveryStunPort) = GetStunEndpoint();
                     NativeMethods.Osmium_ConfigureTransportP2pUpgrade(transport, 1, recoveryStunHost,
                         recoveryStunPort, GetEffectiveRelayUpgradeInitialDelayMs(), GetEffectiveRelayUpgradeIntervalMs());
+                }
+                if (transportRoute != 4 && !relayOnly && relayFallbackAllowed)
+                {
                     clientRecovery = new DirectRelayRecovery(_signaling, _log, sessionId,
                         SignalingClient.NormalizeServerUrl(s.SignalingServerUrl), sessionToken, transport, 1,
-                        GetEffectiveRelayConnectTimeoutMs(), () =>
-                        {
-                            lock (_clientLock)
-                            {
-                                if (_clientSessions.TryGetValue(sessionId, out var clientSession))
-                                    clientSession.DirectRoute = false;
-                            }
-                        });
+                        GetEffectiveRelayConnectTimeoutMs());
                 }
 
                 if (LaunchRemoteSessionAsync != null)
@@ -2210,7 +2042,6 @@ public sealed partial class P2PCoordinator : IDisposable
                         InitialConfig = clientCfg,
                         KcpEnabled = effectiveKcp,
                         Encrypted = clientEncrypt,
-                        ChatSupported = bridge.ChatSupported,
                         OnClientHandleReady = handle =>
                         {
                             bool attachNow = false;
@@ -2237,45 +2068,18 @@ public sealed partial class P2PCoordinator : IDisposable
                         if (_clientSessions.TryGetValue(sessionId, out var state))
                         {
                             state.Established = false;
-                            state.DirectRoute = transportRoute != 4;
+                            state.Transport = transport;
                             state.PeerEnded = false;
                         }
                     }
 
                     try
                     {
-                        if (chatAesKey != null)
-                        {
-                            var (chatStunHost, chatStunPort) = GetStunEndpoint();
-                            if (!string.IsNullOrWhiteSpace(bridge.StunHost) && bridge.StunPort > 0)
-                            {
-                                chatStunHost = bridge.StunHost;
-                                chatStunPort = bridge.StunPort;
-                            }
-
-                            var chatContext = new RemoteChatSessionContext
-                            {
-                                SessionId = sessionId,
-                                IsHost = false,
-                                PeerDeviceId = normalizedTarget,
-                                PeerName = hostWhom,
-                                ChatSupported = bridge.ChatSupported,
-                                ChatSessionToken16 = DeriveChatSessionToken(sessionToken),
-                                ChatAesKey32 = chatAesKey,
-                                StunHost = chatStunHost ?? string.Empty,
-                                StunPort = chatStunPort,
-                                SamePublicNetwork = bridge.SamePublicNetwork
-                            };
-                            chatAesKey = null;
-                            SetActiveChatContext(chatContext);
-                        }
-
                         ReportStreamStarted();
                         await LaunchRemoteSessionAsync(launchArgs);
                     }
                     finally
                     {
-                        ClearActiveChatContext(sessionId);
                         launchedSessionHandledEnd = true;
                         bool peerEnded;
                         bool wasEstablished;
@@ -2343,7 +2147,7 @@ public sealed partial class P2PCoordinator : IDisposable
                     if (_clientSessions.TryGetValue(sessionId, out var state))
                     {
                         state.Established = false;
-                        state.DirectRoute = transportRoute != 4;
+                        state.Transport = transport;
                         state.PeerEnded = false;
                     }
                 }
@@ -2380,7 +2184,6 @@ public sealed partial class P2PCoordinator : IDisposable
             finally
             {
                 if (aesKey != null) CryptographicOperations.ZeroMemory(aesKey);
-                if (chatAesKey != null) CryptographicOperations.ZeroMemory(chatAesKey);
                 if (authTag != null) CryptographicOperations.ZeroMemory(authTag);
                 _signaling.ConnectChallengeReceived -= OnChallenge;
                 _signaling.BridgeReady -= OnBridgeReady;
@@ -2454,6 +2257,11 @@ public sealed partial class P2PCoordinator : IDisposable
 
             if (transport != IntPtr.Zero)
             {
+                lock (_clientLock)
+                {
+                    if (_clientSessions.TryGetValue(sessionId, out var state))
+                        state.Transport = IntPtr.Zero;
+                }
                 NativeMethods.Osmium_DestroyTransport(transport);
             }
 

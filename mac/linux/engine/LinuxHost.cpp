@@ -45,7 +45,7 @@ void ReplyAuth(MobileTransport& transport, int error, const char* message) {
     proto::AuthResponsePayload response{};
     if (!error)
         response.hdr.flags = proto::kPeerCapInputStateSync | proto::kPeerCapP2pUpgrade |
-                             proto::kPeerCapAdaptiveRoute;
+                             proto::kPeerCapAdaptiveRoute | proto::kPeerCapPersistentRoutes;
     response.accepted = error == 0;
     response.errorCode = error;
     std::strncpy(response.message, message, sizeof(response.message) - 1);
@@ -267,6 +267,8 @@ private:
     std::array<float, kAudioSamples * 2> pcm_{};
     int audioUsed_ = 0;
     uint32_t audioSequence_ = 0;
+    uint64_t audioCaptureUs_ = 0;
+    bool audioStreamStart_ = true;
 };
 
 void Host::Run() {
@@ -612,10 +614,19 @@ void Host::ProcessAudio(MobileTransport& channel, const std::vector<uint8_t>& pa
 }
 
 void Host::Audio(const float* samples, uint32_t frames) {
-    if (Stopping() || audioMuted_.load()) { audioUsed_ = 0; return; }
+    if (Stopping() || audioMuted_.load()) {
+        audioUsed_ = 0;
+        audioStreamStart_ = true;
+        return;
+    }
     auto* channel = audioTransport.load();
     if (!channel || !channel->IsConnected()) channel = &transport;
+    const auto captureEndUs = MobileTransport::NowMicros();
     while (frames > 0) {
+        if (!audioUsed_) {
+            const auto remainingUs = frames * 1'000'000ULL / 48'000;
+            audioCaptureUs_ = captureEndUs > remainingUs ? captureEndUs - remainingUs : captureEndUs;
+        }
         const auto copy = std::min<uint32_t>(frames, kAudioSamples - audioUsed_);
         std::copy_n(samples, copy * 2, pcm_.data() + audioUsed_ * 2);
         audioUsed_ += copy;
@@ -629,9 +640,10 @@ void Host::Audio(const float* samples, uint32_t frames) {
         const int bytes = opus_encode_float(opus_, pcm_.data(), kAudioSamples,
                                              packet.data() + sizeof(*audio), packet.size() - sizeof(*audio));
         if (bytes <= 0) continue;
-        audio->hdr.flags = audioSequence_ == 0 ? proto::kAudioFlagStreamStart : 0;
+        audio->hdr.flags = audioStreamStart_ ? proto::kAudioFlagStreamStart : 0;
+        audioStreamStart_ = false;
         audio->sequence = ++audioSequence_;
-        audio->captureTimeUs = MobileTransport::NowMicros();
+        audio->captureTimeUs = audioCaptureUs_;
         audio->sampleRate = 48000;
         audio->channels = 2;
         audio->codecFlags = proto::kAudioCodecFlagOpusAudioMode;

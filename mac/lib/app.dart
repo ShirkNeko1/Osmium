@@ -48,11 +48,23 @@ class OsmiumMacApp extends ConsumerWidget {
                 ? GlassThemeData.dark()
                 : GlassThemeData.light(),
         },
-        child: Material(
-          type: MaterialType.transparency,
-          // Without this, Material applies the fallback light theme's text color.
-          textStyle: MacosTheme.of(context).typography.body,
-          child: child ?? const SizedBox.shrink(),
+        child: ColoredBox(
+          // Linux has no macOS vibrancy layer behind the window: without an
+          // explicit backdrop the transparent Material below shows black.
+          color: switch (pref) {
+            ThemePreference.dark => OsmiumMacTheme.windowBackdropDark,
+            ThemePreference.light => OsmiumMacTheme.windowBackdropLight,
+            ThemePreference.system =>
+              MediaQuery.platformBrightnessOf(context) == Brightness.dark
+                  ? OsmiumMacTheme.windowBackdropDark
+                  : OsmiumMacTheme.windowBackdropLight,
+          },
+          child: Material(
+            type: MaterialType.transparency,
+            // Without this, Material applies the fallback light theme's text color.
+            textStyle: MacosTheme.of(context).typography.body,
+            child: child ?? const SizedBox.shrink(),
+          ),
         ),
       ),
       home: MacShell(disableWallpaperTinting: disableWallpaperTinting),
