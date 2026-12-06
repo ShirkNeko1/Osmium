@@ -36,14 +36,45 @@ int main()
 
     using namespace osmium::video;
     static_assert(SelectWanVideoProfile(kWanFullProfile, kWanMinBitrateKbps, false, 24000) == kWanFullProfile);
-    static_assert(IncreaseWanBitrateKbps(kWanStartBitrateKbps, 24000, true) == 1000);
-    static_assert(IncreaseWanBitrateKbps(16000, 20000, true) == 20000);
-    static_assert(IncreaseWanBitrateKbps(800, 24000, false) == 1000);
-    static_assert(IncreaseWanBitrateKbps(795, 900, false) == 900);
+    static_assert(StartWanBitrateKbps(24000) == 4500);
+    static_assert(StartWanBitrateKbps(900) == 900);
     static_assert(DecreaseWanBitrateKbps(800, 55) == kWanMinBitrateKbps);
     static_assert(DecreaseWanBitrateKbps(2000, 55) == 1100);
     static_assert(WanPacingRateKbps(kWanMinBitrateKbps, 2) == 600);
     static_assert(WanPacingRateKbps(1000, 2) == 1000);
+    VideoBitrateProbe probe;
+    int rate = StartWanBitrateKbps(20000);
+    for (uint64_t now = 250; now <= 2000; now += 250)
+        rate = probe.Observe(now, 40, 0, rate, rate, rate, 20000, false, false);
+    assert(rate == 20000);
+
+    probe.Reset(0);
+    assert(probe.Observe(250, 40, 0, 0, 4000, 4000, 20000, false, false) == 4000);
+    assert(probe.Observe(500, 40, 0, 0, 4000, 4000, 20000, false, false) == 4000);
+    assert(probe.Observe(750, 40, 0, 4000, 4000, 4000, 20000, false, false) == 4000);
+    rate = probe.Observe(1000, 40, 0, 4000, 4000, 4000, 20000, false, false);
+    assert(rate > 4000);
+    assert(probe.Observe(1250, 40, 0, 4000, rate, 4000, 20000, false, false) == rate);
+    assert(probe.Observe(1500, 40, 0, 4000, rate, 4000, 20000, false, false) == rate);
+    assert(probe.Observe(1750, 85, 0, rate, rate, rate, 20000, false, false) == rate);
+    assert(probe.Observe(2000, 90, 0, rate, rate, rate, 20000, false, false) == 4000);
+    assert(probe.Observe(2250, 40, 0, 4000, 4000, 4000, 20000, false, false) == 4000);
+    assert(probe.Observe(2500, 40, 0, 4000, 4000, 4000, 20000, false, false) == 4000);
+    assert(probe.Observe(4500, 40, 0, 4000, 4000, 4000, 20000, false, false) == 4000);
+    rate = probe.Observe(4750, 40, 0, 4000, 4000, 4000, 20000, false, false);
+    assert(rate == 4800);
+    for (uint64_t now = 5000; now <= 13000; now += 250)
+        rate = probe.Observe(now, 40, 0, rate, rate, rate, 20000, false, false);
+    assert(rate == 5940);
+    for (uint64_t now = 13250; now <= 17000; now += 250)
+        rate = probe.Observe(now, 40, 0, rate, rate, rate, 20000, false, false);
+    assert(rate == 20000);
+
+    probe.Reset(0);
+    assert(probe.Observe(250, 180, 0, 4000, 4000, 4000, 6000, false, false) == 4000);
+    rate = probe.Observe(750, 180, 0, 4000, 4000, 4000, 6000, false, false);
+    assert(rate == 6000);
+    assert(probe.CheckTimeout(2300, rate) == 4000);
     static_assert(IsVideoReassemblyStalled(2200, 1000, 2190, 60));
     static_assert(!IsVideoReassemblyStalled(1700, 1000, 1690, 60));
     static_assert(!IsVideoReassemblyStalled(2200, 1000, 1000, 60));

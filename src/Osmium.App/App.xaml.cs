@@ -59,6 +59,11 @@ public partial class App : Application
         }
     }
 
+    internal RemoteSessionWindow[] GetRemoteWindows()
+    {
+        lock (_remoteWindowsLock) return _remoteWindows.Values.ToArray();
+    }
+
     private void CloseAllRemoteWindows()
     {
         RemoteSessionWindow[] windows;

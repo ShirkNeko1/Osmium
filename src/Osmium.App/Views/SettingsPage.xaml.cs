@@ -530,7 +530,6 @@ public sealed partial class SettingsPage : Page
         SelectByTag(SharedClipboardMaxSizeCombo, Math.Clamp(s.SharedClipboardMaxSizeMb, 2, 32).ToString());
         FileTransferDefaultSwitch.IsOn = s.EnableFileTransfer;
         SelectByTag(FileTransferDirectionCombo, ((int)s.FileTransferDirection).ToString());
-        SelectByTag(FileTransferMaxSizeCombo, Math.Clamp(s.FileTransferMaxSizeMb, 64, 2048).ToString());
         RemoteChatSwitch.IsOn = s.EnableRemoteChat;
         ShowSidebarDevicesSwitch.IsOn = s.ShowSameAccountDevicesInSidebar;
         ShowLocalDeviceSwitch.IsOn = s.ShowLocalDeviceInSidebar;
@@ -587,7 +586,6 @@ public sealed partial class SettingsPage : Page
         RowFileTransferDefault.Title = LocalizationService.GetString("Set_FileTransferDefault");
         RowFileTransferDefault.Description = LocalizationService.GetString("Set_FileTransferDefaultDesc");
         RowFileTransferDirection.Title = LocalizationService.GetString("Set_FileTransferDirection");
-        RowFileTransferMaxSize.Title = LocalizationService.GetString("Set_FileTransferMaxSize");
         RowFileTransferClearCache.Title = LocalizationService.GetString("Set_FileTransferClearCache");
         RowFileTransferClearCache.Description = LocalizationService.GetString("Set_FileTransferClearCacheDesc");
         ClearTransferCacheBtn.Content = LocalizationService.GetString("Set_ClearCacheBtn");

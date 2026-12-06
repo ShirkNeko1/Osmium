@@ -535,6 +535,8 @@ public sealed class RelayFallbackEventArgs : EventArgs
     } = "video";
 
     internal RelayNodeInfo? Node { get; init; }
+    internal bool Replacement { get; init; }
+    internal int InitialBitrateKbps { get; init; }
 
     public string RelayToken
     {
@@ -970,6 +972,10 @@ public sealed partial class SignalingClient : IDisposable
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Route, int Kbps)>
         _relayBitrates =
             new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _relayLossReports =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string, string, string),
+        (string Reason, long At)> _relayFailures = new();
 
     private event Action<RelayQueueStatus>? RelayQueueUpdated;
 
@@ -1341,7 +1347,8 @@ public sealed partial class SignalingClient : IDisposable
     }
 
     private static readonly string[] LocalTransportCaps =
-        ["kcp-v1", "audio-sep-v2", "community-relay-v2", "community-relay-queue", "community-relay-recovery", "chat-v1"];
+        ["kcp-v1", "audio-sep-v2", "community-relay-v2", "community-relay-queue", "community-relay-recovery",
+         "community-relay-quality-v1", "community-relay-path-v1", "community-relay-overlap-v1", "chat-v1"];
 
     public async Task<bool> SendConnectAuthAsync(
         string sessionId,
@@ -1449,6 +1456,13 @@ public sealed partial class SignalingClient : IDisposable
     public int RelayBitrateLimitKbps(string sessionId) =>
         _relayBitrates.TryGetValue(sessionId, out var current) ? current.Kbps : 16000;
 
+    internal void ActivatePreparedRelay(RelayFallbackEventArgs route)
+    {
+        _recentRelayRoutes[(route.SessionId.ToUpperInvariant(), route.Channel)] = (route, Environment.TickCount64);
+        if (route.Channel == "video" && route.InitialBitrateKbps > 0)
+            SetRelayBitrate(route.SessionId, route.RouteId, route.InitialBitrateKbps, true);
+    }
+
     private void SetRelayBitrate(string sessionId, string routeId, int kbps, bool initial)
     {
         if (kbps is < 1 or > 100_000 || string.IsNullOrEmpty(routeId)) return;
@@ -1483,7 +1497,11 @@ public sealed partial class SignalingClient : IDisposable
             else _relaySessions[sid] = remaining;
         }
 
-        if (channel != "audio") _relayBitrates.TryRemove(sid, out _);
+        if (channel != "audio")
+        {
+            _relayBitrates.TryRemove(sid, out _);
+            _relayLossReports.TryRemove(sid, out _);
+        }
     }
 
     internal async Task<T> WaitForRelayAllocationAsync<T>(Task<T> offer, string sessionId, string channel,
@@ -1524,12 +1542,162 @@ public sealed partial class SignalingClient : IDisposable
         }
     }
 
-    internal Task SendRelayRouteStatusAsync(RelayFallbackEventArgs route, string status, CancellationToken ct = default) =>
-        SendJsonAsync(new
+    internal Task SendRelayRouteStatusAsync(RelayFallbackEventArgs route, string status, CancellationToken ct = default,
+        string? reason = null)
+    {
+        if (status == "failed" && reason != null)
+        {
+            long now = Environment.TickCount64;
+            foreach (var entry in _relayFailures)
+                if (now - entry.Value.At >= 30_000) _relayFailures.TryRemove(entry.Key, out _);
+            if (_relayFailures.Count < 512)
+                _relayFailures.TryAdd((route.SessionId, route.Channel, route.RouteId), (reason, now));
+        }
+        return SendJsonAsync(new
         {
             type = "relay_route_status", sessionId = route.SessionId, channel = route.Channel,
             routeId = route.RouteId, status
         }, ct);
+    }
+
+    internal void ReportRelayLoss(string sessionId, double loss)
+    {
+        if (!double.IsFinite(loss) || !_relayBitrates.TryGetValue(sessionId, out var relay)) return;
+        long now = Environment.TickCount64;
+        if (_relayLossReports.TryGetValue(sessionId, out long previous) && now - previous < 2000) return;
+        _relayLossReports[sessionId] = now;
+        _ = SendJsonAsync(new
+        {
+            type = "relay_route_status", sessionId, channel = "video", routeId = relay.Route,
+            status = "quality", loss = Math.Clamp(loss, 0, 100)
+        });
+    }
+
+    private readonly SemaphoreSlim _relayPathProbeGate = new(1, 1);
+    private long _nextRelayPathProbeAt;
+    private event Action<string, string, string>? RelaySwitchCommit;
+
+    private void RequestRelayPathProbe(bool immediate = false)
+    {
+        long now = Environment.TickCount64;
+        if (!immediate && now < Interlocked.Read(ref _nextRelayPathProbeAt)) return;
+        Interlocked.Exchange(ref _nextRelayPathProbeAt, now + 35_000 + Random.Shared.Next(10_001));
+        _ = SendJsonAsync(new { type = "relay_path_request" });
+    }
+
+    internal async Task<bool> WaitForRelaySwitchCommitAsync(RelayFallbackEventArgs route, CancellationToken ct)
+    {
+        var signal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Commit(string sessionId, string channel, string routeId)
+        {
+            if (route.SessionId == sessionId && route.Channel == channel && route.RouteId == routeId)
+                signal.TrySetResult(true);
+        }
+        RelaySwitchCommit += Commit;
+        try
+        {
+            await SendRelayRouteStatusAsync(route, "prepared", ct);
+            return await signal.Task.WaitAsync(TimeSpan.FromSeconds(7), ct);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+        {
+            return false;
+        }
+        finally
+        {
+            RelaySwitchCommit -= Commit;
+        }
+    }
+
+    private async Task ReplyToRelayPathProbeAsync(JsonElement message, ClientWebSocket? signalingSocket)
+    {
+        if (signalingSocket == null || !await _relayPathProbeGate.WaitAsync(0)) return;
+        try
+        {
+            string? probeId = message.GetProperty("probeId").GetString();
+            var candidates = message.GetProperty("candidates");
+            if (!Guid.TryParseExact(probeId, "D", out _) ||
+                candidates.GetArrayLength() is < 1 or > 3) return;
+            var results = await Task.WhenAll(candidates.EnumerateArray().Select(MeasureRelayPathAsync));
+            if (ReferenceEquals(_ws, signalingSocket))
+                await SendJsonAsync(signalingSocket, new { type = "relay_path_result", probeId, results });
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or JsonException
+                                   or OperationCanceledException or HttpRequestException)
+        {
+        }
+        finally
+        {
+            _relayPathProbeGate.Release();
+        }
+    }
+
+    private static async Task<int[]> MeasureRelayPathAsync(JsonElement candidate)
+    {
+        int[] measurements = new int[2];
+        if (!Uri.TryCreate(candidate.GetProperty("url").GetString(), UriKind.Absolute, out var endpoint) ||
+            endpoint.Scheme != Uri.UriSchemeHttps || endpoint.AbsolutePath != "/relay" ||
+            endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0 ||
+            !IPAddress.TryParse(candidate.GetProperty("address").GetString(), out var ip) ||
+            ip.AddressFamily != AddressFamily.InterNetwork) return measurements;
+        byte[] bytes = ip.GetAddressBytes();
+        if (bytes[0] is 0 or 10 or 127 or >= 224 || bytes[0] == 169 && bytes[1] == 254 ||
+            bytes[0] == 192 && bytes[1] == 168 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31 ||
+            bytes[0] == 100 && bytes[1] is >= 64 and <= 127) return measurements;
+        for (int i = 0; i < measurements.Length; i++)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+            CancellationToken ct = timeout.Token;
+            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            long start = Environment.TickCount64;
+            try
+            {
+                await socket.ConnectAsync(ip, endpoint.Port, ct);
+                int tcpRtt = (int)Math.Clamp(Environment.TickCount64 - start, 1, 2500);
+                using var wire = new NetworkStream(socket, ownsSocket: false);
+                using var tls = new System.Net.Security.SslStream(wire);
+                await tls.AuthenticateAsClientAsync(new System.Net.Security.SslClientAuthenticationOptions
+                    { TargetHost = endpoint.IdnHost }, ct);
+                string nonce = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8))
+                    .ToLowerInvariant();
+                byte[] request = Encoding.ASCII.GetBytes($"HEAD /relay-ping?n={nonce} HTTP/1.1\r\nHost: {endpoint.Authority}\r\nConnection: close\r\n\r\n");
+                start = Environment.TickCount64;
+                await tls.WriteAsync(request, ct);
+                byte[] buffer = new byte[2048];
+                int size = 0;
+                while (size < buffer.Length)
+                {
+                    int read = await tls.ReadAsync(buffer.AsMemory(size), ct);
+                    if (read == 0) break;
+                    size += read;
+                    string headers = Encoding.ASCII.GetString(buffer, 0, size);
+                    int end = headers.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                    if (end < 0) continue;
+                    string[] lines = headers[..end].Split("\r\n");
+                    if (lines[0].StartsWith("HTTP/1.1 404 ", StringComparison.Ordinal)) measurements[i] = tcpRtt;
+                    else if (lines[0].StartsWith("HTTP/1.1 204 ", StringComparison.Ordinal) &&
+                             lines.Skip(1).Any(line => line.Equals($"X-Osmium-Pong: {nonce}", StringComparison.OrdinalIgnoreCase)))
+                        measurements[i] = (int)Math.Clamp(Environment.TickCount64 - start, 1, 2500);
+                    break;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or SocketException or System.Security.Authentication.AuthenticationException
+                                       or OperationCanceledException)
+            {
+            }
+        }
+        return measurements;
+    }
+
+    private async Task ReplyToRelayDiagnosisAsync(string sessionId, string channel, string routeId)
+    {
+        if (!_relayFailures.TryRemove((sessionId, channel, routeId), out var report) ||
+            Environment.TickCount64 - report.At >= 30_000) return;
+        await SendJsonAsync(new
+        {
+            type = "relay_route_status", sessionId, channel, routeId, status = "diagnosis", reason = report.Reason
+        }).ConfigureAwait(false);
+    }
 
     public Task<bool> SendChatSignalAsync(
         string sessionId,

@@ -720,6 +720,7 @@ public sealed partial class RemoteSessionWindow : Window
                 bool renderedNewFrame = copy.RenderedFrames != _latestStats.RenderedFrames;
                 int previousRoute = _latestStats.TransportRoute;
                 _latestStats = copy;
+                if (copy.TransportRoute > 0) Volatile.Write(ref _uploadRoute, copy.TransportRoute);
                 int route = copy.TransportRoute > 0 ? copy.TransportRoute : _launchArgs.TransportRoute;
                 UpdateLinkInterruptionNotice(copy.LinkSilentMs, route, renderedNewFrame);
                 if (_remoteSessionEnded) return;

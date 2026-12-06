@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Osmium.Core.Network;
 
 namespace Osmium.Core.Models;
 
@@ -245,6 +246,9 @@ public sealed record RemoteSessionWindowSize(int Width, int Height)
 
 public sealed class OsmiumSettings
 {
+    public List<PortMappingRule> PortMappingRules { get; set; } = [];
+    public int ParallelFileTransfers { get; set; } = 3;
+
     public const string FixedSignalingServerUrl = "wss://api.osmiumremote.org";
     public const int MinStreamFps = 10;
     public const int MaxStreamFps = 240;
@@ -843,6 +847,7 @@ public sealed class OsmiumSettings
         set;
     } = FileTransferDirection.Bidirectional;
 
+    // Saved for compatibility with clipboard file transfers.
     public int FileTransferMaxSizeMb
     {
         get;

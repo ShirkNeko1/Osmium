@@ -7,7 +7,7 @@ import '../signaling/signaling_client.dart';
 typedef OpenRelayRoute = Future<bool> Function(
   RelayFallbackEvent route,
   bool Function() cancelled,
-  void Function() connectionLost,
+  void Function(String reason) connectionLost,
 );
 
 /// Follows allocations while keeping the existing native transport and keys.
@@ -60,7 +60,7 @@ class CommunityRelayConnection {
     _recoveryDeadline = null;
   }
 
-  void _startRecovery(RelayFallbackEvent failedRoute) {
+  void _startRecovery(RelayFallbackEvent failedRoute, String reason) {
     if (_closed || _recovering) return;
     _recovering = true;
     _recoveryDeadline?.cancel();
@@ -71,7 +71,7 @@ class CommunityRelayConnection {
     void requestReplacement() {
       if (_closed || !_recovering) return;
       if (signaling.state == SignalingConnectionState.connected) {
-        signaling.sendRelayRouteStatus(failedRoute, 'failed');
+        signaling.sendRelayRouteStatus(failedRoute, 'failed', reason: reason);
         signaling.sendRelayFallback(
           sessionId: failedRoute.sessionId,
           channel: failedRoute.channel,
@@ -100,12 +100,12 @@ class CommunityRelayConnection {
     closeSocket();
     bool cancelled() => _closed || _generation != generation;
     var lost = false;
-    void failed() {
+    void failed(String reason) {
       if (cancelled() || lost) return;
       lost = true;
-      signaling.sendRelayRouteStatus(route, 'failed');
+      signaling.sendRelayRouteStatus(route, 'failed', reason: reason);
       if (_wasConnected) {
-        _startRecovery(route);
+        _startRecovery(route, reason);
       }
     }
 
@@ -122,7 +122,7 @@ class CommunityRelayConnection {
       }
       if (cancelled()) return;
       if (!ready || lost) {
-        failed();
+        failed('unknown');
         return;
       }
       _wasConnected = true;

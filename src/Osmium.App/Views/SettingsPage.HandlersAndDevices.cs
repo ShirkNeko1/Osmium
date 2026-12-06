@@ -288,10 +288,6 @@ public sealed partial class SettingsPage : Page
         if (FileTransferDirectionCombo.SelectedItem is ComboBoxItem dirItem &&
             int.TryParse(dirItem.Tag?.ToString(), out int dirVal))
             s.FileTransferDirection = (FileTransferDirection)Math.Clamp(dirVal, 0, 2);
-        if (FileTransferMaxSizeCombo.SelectedItem is ComboBoxItem fileSizeItem &&
-            int.TryParse(fileSizeItem.Tag?.ToString(), out int fileMb))
-            s.FileTransferMaxSizeMb = Math.Clamp(fileMb, 16, 4096);
-
         App.Engine.SettingsService.SaveSettings();
     }
 

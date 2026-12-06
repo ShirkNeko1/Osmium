@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart' show listEquals;
 
@@ -437,6 +438,9 @@ class SignalingClient {
       state == SignalingConnectionState.connected && _guestControllerPolicy;
   final _relayChannels = <String, int>{};
   final _relayBitrates = <String, (String, int)>{};
+  final _relayLossReports = <String, int>{};
+  final _relayFailures = <(String, String, String), (String, int)>{};
+  final _relayClock = Stopwatch()..start();
   final _relayQueueCtrl = StreamController<RelayQueueStatus>.broadcast();
   Stream<RelayQueueStatus> get relayQueueStream => _relayQueueCtrl.stream;
   final _relayFallbackCtrl = StreamController<RelayFallbackEvent>.broadcast();
@@ -992,6 +996,106 @@ class SignalingClient {
     _reconnectTimer = Timer(Duration(milliseconds: delayMs), _connect);
   }
 
+  bool _relayPathProbeRunning = false;
+  int _nextRelayPathProbeAt = 0;
+
+  void _requestRelayPathProbe({bool immediate = false}) {
+    final now = _relayClock.elapsedMilliseconds;
+    if (!immediate && now < _nextRelayPathProbeAt) return;
+    _nextRelayPathProbeAt = now + 35000 + Random().nextInt(10001);
+    sendJson({'type': 'relay_path_request'});
+  }
+
+
+  Future<void> _replyRelayPathProbe(Map<String, dynamic> message) async {
+    final ws = _ws;
+    final probeId = message['probeId'];
+    final candidates = message['candidates'];
+    if (_relayPathProbeRunning || ws == null ||
+        probeId is! String || probeId.length != 36 ||
+        candidates is! List || candidates.isEmpty || candidates.length > 3) {
+      return;
+    }
+    _relayPathProbeRunning = true;
+    try {
+      final results = await Future.wait(candidates.map(_measureRelayPath));
+      if (identical(_ws, ws)) {
+        sendJson({
+          'type': 'relay_path_result',
+          'probeId': probeId,
+          'results': results,
+        });
+      }
+    } finally {
+      _relayPathProbeRunning = false;
+    }
+  }
+
+  Future<List<int>> _measureRelayPath(dynamic candidate) async {
+    final samples = [0, 0];
+    if (candidate is! Map || candidate['url'] is! String ||
+        candidate['address'] is! String) {
+      return samples;
+    }
+    final url = Uri.tryParse(candidate['url'] as String);
+    final ip = InternetAddress.tryParse(candidate['address'] as String);
+    if (url == null || url.scheme != 'https' || url.host.isEmpty ||
+        url.path != '/relay' || url.hasQuery || url.hasFragment ||
+        url.userInfo.isNotEmpty || ip == null ||
+        ip.type != InternetAddressType.IPv4) {
+      return samples;
+    }
+    final bytes = ip.rawAddress;
+    final a = bytes[0], b = bytes[1];
+    if (a == 0 || a == 10 || a == 127 || a >= 224 ||
+        a == 169 && b == 254 || a == 192 && b == 168 ||
+        a == 172 && b >= 16 && b <= 31 || a == 100 && b >= 64 && b <= 127) {
+      return samples;
+    }
+    for (var i = 0; i < samples.length; i++) {
+      const timeout = Duration(milliseconds: 1500);
+      Socket? socket;
+      SecureSocket? secure;
+      final clock = Stopwatch()..start();
+      try {
+        socket = await Socket.connect(ip, url.port, timeout: timeout);
+        final tcpRtt = clock.elapsedMilliseconds.clamp(1, 2500).toInt();
+        socket.setOption(SocketOption.tcpNoDelay, true);
+        secure = await SecureSocket.secure(socket, host: url.host)
+            .timeout(timeout);
+        final random = Random.secure();
+        final nonce = List.generate(8, (_) => random.nextInt(256)
+            .toRadixString(16).padLeft(2, '0')).join();
+        clock.reset();
+        secure.add(ascii.encode('HEAD /relay-ping?n=$nonce HTTP/1.1\r\n'
+            'Host: ${url.authority}\r\nConnection: close\r\n\r\n'));
+        final headers = StringBuffer();
+        var size = 0;
+        await for (final chunk in secure.timeout(timeout)) {
+          size += chunk.length;
+          if (size > 2048 || clock.elapsed >= timeout) break;
+          headers.write(latin1.decode(chunk));
+          final text = headers.toString();
+          final end = text.indexOf('\r\n\r\n');
+          if (end < 0) continue;
+          final lines = text.substring(0, end).split('\r\n');
+          if (lines.first.startsWith('HTTP/1.1 404 ')) {
+            samples[i] = tcpRtt;
+          } else if (lines.first.startsWith('HTTP/1.1 204 ') &&
+              lines.skip(1).any((line) => line.toLowerCase() == 'x-osmium-pong: $nonce')) {
+            samples[i] = clock.elapsedMilliseconds.clamp(1, 2500).toInt();
+          }
+          break;
+        }
+      } catch (_) {
+      } finally {
+        secure?.destroy();
+        socket?.destroy();
+      }
+    }
+    return samples;
+  }
+
   bool sendJson(Map<String, dynamic> payload) {
     final ws = _ws;
     if (ws == null || ws.readyState != WebSocket.open) return false;
@@ -1022,6 +1126,7 @@ class SignalingClient {
     final type = (root['type'] ?? '').toString();
     switch (type) {
       case 'pong':
+        if (state == SignalingConnectionState.connected) _requestRelayPathProbe();
         final clientTs = (root['clientTs'] as num?)?.toInt();
         if (clientTs != null && clientTs > 0) {
           final sample = now.millisecondsSinceEpoch - clientTs;
@@ -1047,6 +1152,7 @@ class SignalingClient {
         break;
 
       case 'registered':
+        _requestRelayPathProbe(immediate: true);
         _guestControllerPolicy = root['guestControllerEnabled'] == true;
         encryptionRequired = root['encryptionRequired'] == true;
         final assignedId = DeviceIdentity.normalizeDeviceId(
@@ -1278,6 +1384,28 @@ class SignalingClient {
           _relayQueues.removeWhere((_, entry) => now.difference(entry.$2).inSeconds >= 135);
           if (_relayQueues.length < 256) _relayQueues['$sid:$channel'] = (status, now);
           _relayQueueCtrl.add(status);
+        }
+        break;
+
+      case 'relay_path_probe':
+        unawaited(_replyRelayPathProbe(root));
+        break;
+      case 'relay_diagnosis_request':
+        final sessionId = root['sessionId'];
+        final channel = root['channel'];
+        final routeId = root['routeId'];
+        if (sessionId is String && channel is String && routeId is String) {
+          final report = _relayFailures.remove((sessionId, channel, routeId));
+          if (report != null && _relayClock.elapsedMilliseconds - report.$2 < 30000) {
+            sendJson({
+              'type': 'relay_route_status',
+              'sessionId': sessionId,
+              'channel': channel,
+              'routeId': routeId,
+              'status': 'diagnosis',
+              'reason': report.$1,
+            });
+          }
         }
         break;
 
@@ -1548,6 +1676,8 @@ class SignalingClient {
         'audio-sep-v2',
         'community-relay-v2',
         'community-relay-queue',
+        'community-relay-quality-v1',
+        'community-relay-path-v1',
         'chat-v1',
       ];
     }
@@ -1582,6 +1712,8 @@ class SignalingClient {
         'kcp-v1',
         'community-relay-v2',
         'community-relay-queue',
+        'community-relay-quality-v1',
+        'community-relay-path-v1',
         'chat-v1',
         if (independentAudio) 'audio-sep-v2',
       ];
@@ -1612,6 +1744,8 @@ class SignalingClient {
         'kcp-v1',
         'community-relay-v2',
         'community-relay-queue',
+        'community-relay-quality-v1',
+        'community-relay-path-v1',
         'chat-v1',
         if (independentAudio) 'audio-sep-v2',
       ],
@@ -1648,7 +1782,10 @@ class SignalingClient {
     } else {
       _relayChannels[key] = remaining;
     }
-    if (channel != 'audio') _relayBitrates.remove(key);
+    if (channel != 'audio') {
+      _relayBitrates.remove(key);
+      _relayLossReports.remove(key);
+    }
   }
 
   final _relayQueues = <String, (RelayQueueStatus, DateTime)>{};
@@ -1738,13 +1875,40 @@ class SignalingClient {
     }
   }
 
-  void sendRelayRouteStatus(RelayFallbackEvent route, String status) {
+  void sendRelayRouteStatus(RelayFallbackEvent route, String status, {String? reason}) {
+    if (status == 'failed' && reason != null) {
+      final now = _relayClock.elapsedMilliseconds;
+      _relayFailures.removeWhere((_, report) => now - report.$2 >= 30000);
+      if (_relayFailures.length < 256) {
+        _relayFailures.putIfAbsent(
+          (route.sessionId, route.channel, route.routeId), () => (reason, now),
+        );
+      }
+    }
     sendJson({
       'type': 'relay_route_status',
       'sessionId': route.sessionId,
       'channel': route.channel,
       'routeId': route.routeId,
       'status': status,
+    });
+  }
+
+  void reportRelayLoss(String sessionId, double loss) {
+    final key = sessionId.toUpperCase();
+    final route = _relayBitrates[key];
+    if (route == null || !loss.isFinite) return;
+    final now = _relayClock.elapsedMilliseconds;
+    final previous = _relayLossReports[key];
+    if (previous != null && now - previous < 2000) return;
+    _relayLossReports[key] = now;
+    sendJson({
+      'type': 'relay_route_status',
+      'sessionId': sessionId,
+      'channel': 'video',
+      'routeId': route.$1,
+      'status': 'quality',
+      'loss': loss.clamp(0, 100),
     });
   }
 

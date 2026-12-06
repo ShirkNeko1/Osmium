@@ -318,6 +318,8 @@ public sealed class RemoteSessionLaunchArgs
         init;
     }
 
+    public bool Encrypted { get; init; }
+
     public bool ChatSupported
     {
         get;
@@ -509,6 +511,8 @@ public sealed partial class P2PCoordinator : IDisposable
         get;
         set;
     }
+
+    public Func<string, string, int, CancellationToken, Task<bool>>? ConfirmPortMappingAsync { get; set; }
 
     public Func<RemoteSessionLaunchArgs, Task>? LaunchRemoteSessionAsync
     {
@@ -2129,8 +2133,10 @@ public sealed partial class P2PCoordinator : IDisposable
                         GetEffectiveRelayConnectTimeoutMs(), () =>
                         {
                             lock (_clientLock)
-                                if (_clientSessions.TryGetValue(sessionId, out var recoveryState))
-                                    recoveryState.DirectRoute = false;
+                            {
+                                if (_clientSessions.TryGetValue(sessionId, out var clientSession))
+                                    clientSession.DirectRoute = false;
+                            }
                         });
                 }
 
@@ -2169,6 +2175,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         SignalingServerIp = sigIp,
                         InitialConfig = clientCfg,
                         KcpEnabled = effectiveKcp,
+                        Encrypted = clientEncrypt,
                         ChatSupported = bridge.ChatSupported,
                         OnClientHandleReady = handle =>
                         {
@@ -2274,6 +2281,8 @@ public sealed partial class P2PCoordinator : IDisposable
                 };
                 OsmiumClientStatsDelegate statsDelegate = (in OsmiumClientStats stats) =>
                 {
+                    if (stats.TransportRoute == 4 && stats.ReceivedPackets > 0)
+                        _signaling.ReportRelayLoss(sessionId, stats.PacketLossPercent);
                     ClientStatsUpdated?.Invoke(stats);
                 };
                 OsmiumClientEndedDelegate endedDelegate = (code, msg) =>

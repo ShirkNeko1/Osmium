@@ -958,8 +958,30 @@ public sealed partial class P2PCoordinator : IDisposable
                     hostRootProvider: () => _settings.Settings.RemoteFileRoot,
                     hostAllowsFiles: () => !_hostViewOnlySession && _settings.Settings.HostAllowRemoteFiles);
 
+                if (hostEncrypt && !viewOnly && ConfirmPortMappingAsync is { } confirmMapping)
+                {
+                    string peer = string.IsNullOrWhiteSpace(args.ClientName)
+                        ? DeviceIdentity.FormatDeviceId(args.ClientDeviceId)
+                        : args.ClientName;
+                    auxChannel.EnablePortMappingHost((address, port, cancellation) =>
+                        confirmMapping(peer, address, port, cancellation));
+                }
+
                 auxChannel.GetHostAllowsFileTransfer = () =>
                     !_hostViewOnlySession && _settings.Settings.HostAllowFileTransfer;
+
+                int fileRoute = transportRoute;
+                bool WorkspaceAllowed() => !_hostViewOnlySession && _settings.Settings.HostAllowFileTransfer &&
+                                           _hostRemoteFileTransferEnabled;
+                if (hostEncrypt && !viewOnly)
+                {
+                    auxChannel.EnableFileWorkspaceHost(
+                        () => Volatile.Read(ref fileRoute) is >= 1 and <= 3,
+                        () => WorkspaceAllowed() && (FileTransferDirection)_hostRemoteFileTransferDirection !=
+                            FileTransferDirection.HostToControllerOnly,
+                        () => WorkspaceAllowed() && (FileTransferDirection)_hostRemoteFileTransferDirection !=
+                            FileTransferDirection.ControllerToHostOnly);
+                }
 
                 auxChannel.ValidateIncomingTransfer = (type, totalBytes) =>
                 {
@@ -1031,7 +1053,11 @@ public sealed partial class P2PCoordinator : IDisposable
                         : 0,
                     seq => Volatile.Write(ref _lastHostWrittenClipboardSeq, seq));
 
-                _hostStatsDelegate = (in OsmiumHostStats stats) => HostStatsUpdated?.Invoke(stats);
+                _hostStatsDelegate = (in OsmiumHostStats stats) =>
+                {
+                    if (stats.TransportRoute > 0) Volatile.Write(ref fileRoute, stats.TransportRoute);
+                    HostStatsUpdated?.Invoke(stats);
+                };
                 _hostEndedDelegate = (code, msg) =>
                 {
                     _log.Info($"Host session ended ({code}): {msg}");

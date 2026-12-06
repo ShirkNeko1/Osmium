@@ -201,6 +201,7 @@ public sealed class CloudRelayTransport : IDisposable
             try { sessionLifetime.Cancel(); } catch (ObjectDisposedException) { }
         }
         signaling.SessionEnded += OnSessionEnded;
+        PreparedRelay? prepared = null;
         try
         {
             using var initialCancellation = startup.Register(() => ready.TrySetResult(false));
@@ -213,21 +214,46 @@ public sealed class CloudRelayTransport : IDisposable
                 var path = route.Channel == "audio" ? route.AudioRelayPath : route.RelayPath;
                 var ticket = route.Channel == "audio" ? route.AudioRelayToken : route.RelayToken;
                 var next = NextRouteAsync(updates.Reader, seen, lifetime.Token);
+                string failureReason = "unknown";
                 if (Uri.TryCreate(path, UriKind.Absolute, out var endpoint) && endpoint.Scheme == "wss" &&
                     !string.IsNullOrEmpty(ticket))
                 {
                     var uri = BuildRelayUri("", path, route.SessionId, localRole == 2 ? "host" : "client", ticket,
                         route.RouteId);
+                    bool? preparedFlow = prepared?.FlowControl;
+                    prepared = null;
                     var opening = ConnectPathAsync(uri, sessionToken, localRole, timeoutMs, lifetime.Token,
-                        lifetime.Token,
-                        signaling, route, ticket);
+                        lifetime.Token, signaling, route, ticket, preparedFlow);
                     if (await Task.WhenAny(opening, next) == opening && await opening)
                     {
                         wasConnected = true;
                         ready.TrySetResult(true);
+                        if (route.Replacement) signaling.ActivatePreparedRelay(route);
                         await ReportRouteAsync(signaling, route, "ready");
                         Task watchdog = WaitForRelaySilenceAsync(lifetime.Token);
-                        await Task.WhenAny(_recvTask!, _sendTask!, next, watchdog);
+                        Task ended = await Task.WhenAny(_recvTask!, _sendTask!, next, watchdog);
+                        while (ended == next && await next is { Replacement: true } replacement)
+                        {
+                            using var preparation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                            var openingReplacement = PrepareReplacementAsync(replacement, signaling, localRole, preparation.Token);
+                            var completed = await Task.WhenAny(openingReplacement, _recvTask!, _sendTask!, watchdog);
+                            if (completed != openingReplacement) preparation.Cancel();
+                            prepared = await openingReplacement;
+                            if (prepared != null)
+                            {
+                                if (await signaling.WaitForRelaySwitchCommitAsync(replacement, lifetime.Token)) break;
+                                prepared.Socket.Dispose();
+                                prepared = null;
+                            }
+
+                            seen.Add(replacement.RouteId);
+                            await ReportRouteAsync(signaling, replacement, "failed");
+                            next = NextRouteAsync(updates.Reader, seen, lifetime.Token);
+                            if (completed != openingReplacement) { ended = completed; break; }
+                            ended = await Task.WhenAny(_recvTask!, _sendTask!, next, watchdog);
+                        }
+                        failureReason = ended == watchdog ? "media_timeout" :
+                            _ws.CloseStatus == WebSocketCloseStatus.NormalClosure ? "transport_closed" : "relay_unreachable";
                     }
 
                     lifetime.Cancel();
@@ -242,7 +268,7 @@ public sealed class CloudRelayTransport : IDisposable
                 RelayFallbackEventArgs? queued = await next;
                 if (wasConnected && (queued == null || queued.Unavailable) && !sessionLifetime.IsCancellationRequested)
                 {
-                    queued = await RecoverRelayAsync(signaling, route, updates.Reader, seen, sessionLifetime.Token);
+                    queued = await RecoverRelayAsync(signaling, route, updates.Reader, seen, failureReason, sessionLifetime.Token);
                 }
                 else if (queued == null && !sessionLifetime.IsCancellationRequested)
                 {
@@ -285,6 +311,7 @@ public sealed class CloudRelayTransport : IDisposable
         finally
         {
             Volatile.Write(ref _connectionInfo, null);
+            prepared?.Socket.Dispose();
             signaling.SessionEnded -= OnSessionEnded;
             signaling.RelayFallbackReceived -= OnRoute;
             ready.TrySetResult(false);
@@ -300,7 +327,7 @@ public sealed class CloudRelayTransport : IDisposable
     }
 
     private static async Task<RelayFallbackEventArgs?> RecoverRelayAsync(SignalingClient signaling,
-        RelayFallbackEventArgs failed, ChannelReader<RelayFallbackEventArgs> updates, HashSet<string> seen,
+        RelayFallbackEventArgs failed, ChannelReader<RelayFallbackEventArgs> updates, HashSet<string> seen, string reason,
         CancellationToken ct)
     {
         using var recovery = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -310,7 +337,7 @@ public sealed class CloudRelayTransport : IDisposable
         {
             if (signaling.State == SignalingConnectionState.Connected)
             {
-                await signaling.SendRelayRouteStatusAsync(failed, "failed", recovery.Token);
+                await signaling.SendRelayRouteStatusAsync(failed, "failed", recovery.Token, reason);
                 if (!next.IsCompleted)
                     await signaling.SendRelayFallbackAsync(failed.SessionId, failed.Channel, recovery.Token);
             }
@@ -350,106 +377,24 @@ public sealed class CloudRelayTransport : IDisposable
 
     private async Task<bool> ConnectPathAsync(Uri relayUri, byte[] sessionToken16, int localRole,
         int peerReadyTimeoutMs, CancellationToken ct, CancellationToken connectionLifetime,
-        SignalingClient? signaling = null, RelayFallbackEventArgs? allocation = null, string? ticket = null)
+        SignalingClient? signaling = null, RelayFallbackEventArgs? allocation = null, string? ticket = null,
+        bool? preparedFlow = null)
     {
         try
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token);
-            using var connectTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            using var connectLinked =
-                CancellationTokenSource.CreateLinkedTokenSource(linked.Token, connectTimeout.Token);
-            var verifiedRelayIp = IPAddress.TryParse(allocation?.Node?.Address, out var address) &&
-                                  address.AddressFamily == AddressFamily.InterNetwork ? address : null;
-
-            using var handler = new SocketsHttpHandler
-            {
-                Proxy = LocalProxyPolicy.Instance,
-                UseProxy = verifiedRelayIp == null,
-                AllowAutoRedirect = allocation == null,
-                ConnectCallback = async (context, token) =>
-                {
-                    string host = context.DnsEndPoint.Host;
-                    int port = context.DnsEndPoint.Port;
-                    if (verifiedRelayIp != null)
-                    {
-                        if (!string.Equals(host, relayUri.IdnHost, StringComparison.OrdinalIgnoreCase) || port != relayUri.Port)
-                            throw new InvalidOperationException("Relay endpoint changed");
-                        var relaySocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
-                        {
-                            NoDelay = true,
-                            SendBufferSize = SocketBufferBytes,
-                            ReceiveBufferSize = SocketBufferBytes
-                        };
-                        try
-                        {
-                            await relaySocket.ConnectAsync(verifiedRelayIp, port, token);
-                            return new NetworkStream(relaySocket, ownsSocket: true);
-                        }
-                        catch
-                        {
-                            relaySocket.Dispose();
-                            throw;
-                        }
-                    }
-                    Socket socket;
-                    try
-                    {
-                        IPAddress[] v4Addrs;
-                        if (IPAddress.TryParse(host, out var parsed))
-                        {
-                            v4Addrs = parsed.AddressFamily == AddressFamily.InterNetwork ? [parsed] : [];
-                        }
-                        else
-                        {
-                            v4Addrs = await Dns.GetHostAddressesAsync(host, AddressFamily.InterNetwork, token);
-                        }
-
-                        if (v4Addrs.Length > 0)
-                        {
-                            socket = await StaggeredTcpConnect.ConnectAsync(v4Addrs, port,
-                                () => new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
-                                {
-                                    NoDelay = true,
-                                    SendBufferSize = SocketBufferBytes,
-                                    ReceiveBufferSize = SocketBufferBytes
-                                }, token);
-                            return new NetworkStream(socket, ownsSocket: true);
-                        }
-                    }
-                    catch when (!token.IsCancellationRequested)
-                    {
-                    }
-
-                    socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
-                    {
-                        NoDelay = true,
-                        SendBufferSize = SocketBufferBytes,
-                        ReceiveBufferSize = SocketBufferBytes
-                    };
-                    try
-                    {
-                        await socket.ConnectAsync(context.DnsEndPoint, token);
-                        return new NetworkStream(socket, ownsSocket: true);
-                    }
-                    catch
-                    {
-                        socket.Dispose();
-                        throw;
-                    }
-                }
-            };
-            using var invoker = new HttpMessageInvoker(handler);
-
             _isHost = localRole == 2;
-            if (allocation != null) _ws.Options.SetRequestHeader("Authorization", $"Bearer {ticket}");
-            await _ws.ConnectAsync(relayUri, invoker, connectLinked.Token);
-            if (allocation != null)
+            if (preparedFlow == null)
             {
-                using var verification = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
-                verification.CancelAfter(TimeSpan.FromSeconds(15));
-                if (!await AuthenticateNodeAsync(signaling!, allocation, verification.Token)) return false;
-                _authenticatedRouteId = allocation.RouteId;
+                await OpenRelaySocketAsync(_ws, relayUri, allocation, ticket, linked.Token);
+                if (allocation != null)
+                {
+                    using var verification = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+                    verification.CancelAfter(TimeSpan.FromSeconds(15));
+                    if (!await AuthenticateNodeAsync(_ws, signaling!, allocation, verification.Token)) return false;
+                }
             }
+            _authenticatedRouteId = allocation?.RouteId;
 
             bool BindNative()
             {
@@ -469,6 +414,11 @@ public sealed class CloudRelayTransport : IDisposable
                 return true;
             }
 
+            if (preparedFlow is bool flowControl)
+            {
+                Volatile.Write(ref _flowControl, flowControl);
+                if (!CompletePeerReady(BindNative)) return false;
+            }
             _recvTask = Task.Run(() => ReceiveLoopAsync(BindNative, connectionLifetime));
             _sendTask = Task.Run(async () =>
             {
@@ -512,14 +462,153 @@ public sealed class CloudRelayTransport : IDisposable
         }
     }
 
-    private async Task<bool> AuthenticateNodeAsync(SignalingClient signaling, RelayFallbackEventArgs route,
+    private static async Task OpenRelaySocketAsync(ClientWebSocket webSocket, Uri relayUri,
+        RelayFallbackEventArgs? allocation, string? ticket, CancellationToken ct)
+    {
+        using var connectTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var connectLinked =
+            CancellationTokenSource.CreateLinkedTokenSource(ct, connectTimeout.Token);
+        var verifiedRelayIp = IPAddress.TryParse(allocation?.Node?.Address, out var address) &&
+                              address.AddressFamily == AddressFamily.InterNetwork ? address : null;
+
+        using var handler = new SocketsHttpHandler
+        {
+            Proxy = LocalProxyPolicy.Instance,
+            UseProxy = verifiedRelayIp == null,
+            AllowAutoRedirect = allocation == null,
+            ConnectCallback = async (context, token) =>
+            {
+                string host = context.DnsEndPoint.Host;
+                int port = context.DnsEndPoint.Port;
+                if (verifiedRelayIp != null)
+                {
+                    if (!string.Equals(host, relayUri.IdnHost, StringComparison.OrdinalIgnoreCase) || port != relayUri.Port)
+                        throw new InvalidOperationException("Relay endpoint changed");
+                    var relaySocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+                    {
+                        NoDelay = true,
+                        SendBufferSize = SocketBufferBytes,
+                        ReceiveBufferSize = SocketBufferBytes
+                    };
+                    try
+                    {
+                        await relaySocket.ConnectAsync(verifiedRelayIp, port, token);
+                        return new NetworkStream(relaySocket, ownsSocket: true);
+                    }
+                    catch
+                    {
+                        relaySocket.Dispose();
+                        throw;
+                    }
+                }
+                Socket socket;
+                try
+                {
+                    IPAddress[] v4Addrs;
+                    if (IPAddress.TryParse(host, out var parsed))
+                    {
+                        v4Addrs = parsed.AddressFamily == AddressFamily.InterNetwork ? [parsed] : [];
+                    }
+                    else
+                    {
+                        v4Addrs = await Dns.GetHostAddressesAsync(host, AddressFamily.InterNetwork, token);
+                    }
+
+                    if (v4Addrs.Length > 0)
+                    {
+                        socket = await StaggeredTcpConnect.ConnectAsync(v4Addrs, port,
+                            () => new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+                            {
+                                NoDelay = true,
+                                SendBufferSize = SocketBufferBytes,
+                                ReceiveBufferSize = SocketBufferBytes
+                            }, token);
+                        return new NetworkStream(socket, ownsSocket: true);
+                    }
+                }
+                catch when (!token.IsCancellationRequested)
+                {
+                }
+
+                socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
+                {
+                    NoDelay = true,
+                    SendBufferSize = SocketBufferBytes,
+                    ReceiveBufferSize = SocketBufferBytes
+                };
+                try
+                {
+                    await socket.ConnectAsync(context.DnsEndPoint, token);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
+                }
+            }
+        };
+        using var invoker = new HttpMessageInvoker(handler);
+
+        if (allocation != null) webSocket.Options.SetRequestHeader("Authorization", $"Bearer {ticket}");
+        await webSocket.ConnectAsync(relayUri, invoker, connectLinked.Token);
+    }
+
+    private sealed record PreparedRelay(ClientWebSocket Socket, bool FlowControl, RelayFallbackEventArgs Route);
+
+    private async Task<PreparedRelay?> PrepareReplacementAsync(RelayFallbackEventArgs route,
+        SignalingClient signaling, int localRole, CancellationToken ct)
+    {
+        var path = route.Channel == "audio" ? route.AudioRelayPath : route.RelayPath;
+        var ticket = route.Channel == "audio" ? route.AudioRelayToken : route.RelayToken;
+        if (!Uri.TryCreate(path, UriKind.Absolute, out var address) || address.Scheme != "wss" ||
+            string.IsNullOrEmpty(ticket)) return null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var socket = CreateSocket();
+        bool prepared = false;
+        try
+        {
+            var uri = BuildRelayUri("", path, route.SessionId, localRole == 2 ? "host" : "client", ticket, route.RouteId);
+            await OpenRelaySocketAsync(socket, uri, route, ticket, timeout.Token);
+            if (!await AuthenticateNodeAsync(socket, signaling, route, timeout.Token)) return null;
+
+            var buffer = new byte[512];
+            int size = 0;
+            while (size < buffer.Length)
+            {
+                var part = await socket.ReceiveAsync(buffer.AsMemory(size), timeout.Token);
+                if (part.MessageType != WebSocketMessageType.Text) return null;
+                size += part.Count;
+                if (!part.EndOfMessage) continue;
+                using var json = JsonDocument.Parse(buffer.AsMemory(0, size));
+                var message = json.RootElement;
+                if (message.GetProperty("type").GetString() != "relay_peer_ready" ||
+                    message.GetProperty("routeId").GetString() != route.RouteId) return null;
+                prepared = true;
+                return new PreparedRelay(socket, message.TryGetProperty("flowControl", out var flow) &&
+                    flow.ValueKind == JsonValueKind.True, route);
+            }
+        }
+        catch (Exception ex) when (ex is WebSocketException or IOException or OperationCanceledException or
+                                   HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+        }
+        finally
+        {
+            if (!prepared) socket.Dispose();
+        }
+        return null;
+    }
+
+    private static async Task<bool> AuthenticateNodeAsync(ClientWebSocket socket, SignalingClient signaling, RelayFallbackEventArgs route,
         CancellationToken ct)
     {
         var challenge = new byte[512];
         int length = 0;
         while (length < challenge.Length)
         {
-            var result = await _ws.ReceiveAsync(challenge.AsMemory(length), ct);
+            var result = await socket.ReceiveAsync(challenge.AsMemory(length), ct);
             if (result.MessageType != WebSocketMessageType.Text) return false;
             length += result.Count;
             if (!result.EndOfMessage) continue;

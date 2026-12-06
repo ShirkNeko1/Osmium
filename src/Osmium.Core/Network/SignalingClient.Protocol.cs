@@ -100,6 +100,7 @@ public sealed partial class SignalingClient : IDisposable
                     }
 
                     MarkHeartbeatAlive();
+                    if (State == SignalingConnectionState.Connected) RequestRelayPathProbe();
                     break;
                 }
                 case "announcement_push":
@@ -121,6 +122,7 @@ public sealed partial class SignalingClient : IDisposable
                     break;
                 case "registered":
                 {
+                    RequestRelayPathProbe(true);
                     EncryptionRequired = root.TryGetProperty("encryptionRequired", out var encryptionPolicy) &&
                                          encryptionPolicy.ValueKind == JsonValueKind.True;
                     string assignedId = root.TryGetProperty("deviceId", out var did) &&
@@ -881,6 +883,25 @@ public sealed partial class SignalingClient : IDisposable
                     RelayQueueUpdated?.Invoke(status);
                     break;
                 }
+                case "relay_path_probe":
+                    _ = ReplyToRelayPathProbeAsync(root.Clone(), _ws);
+                    break;
+                case "relay_switch_commit":
+                    RelaySwitchCommit?.Invoke(root.GetProperty("sessionId").GetString() ?? "",
+                        root.GetProperty("channel").GetString() ?? "", root.GetProperty("routeId").GetString() ?? "");
+                    break;
+                case "relay_diagnosis_request":
+                    if (root.TryGetProperty("sessionId", out var diagnosisSession) &&
+                        diagnosisSession.ValueKind == JsonValueKind.String &&
+                        root.TryGetProperty("channel", out var diagnosisChannel) &&
+                        diagnosisChannel.ValueKind == JsonValueKind.String &&
+                        root.TryGetProperty("routeId", out var diagnosisRoute) &&
+                        diagnosisRoute.ValueKind == JsonValueKind.String)
+                    {
+                        _ = ReplyToRelayDiagnosisAsync(diagnosisSession.GetString()!, diagnosisChannel.GetString()!,
+                            diagnosisRoute.GetString()!);
+                    }
+                    break;
                 case "relay_fallback":
                 {
                     var args = new RelayFallbackEventArgs
@@ -891,6 +912,10 @@ public sealed partial class SignalingClient : IDisposable
                             : string.Empty,
                         Unavailable = root.TryGetProperty("unavailable", out var unavailable) &&
                                       unavailable.ValueKind == JsonValueKind.True,
+                        Replacement = root.TryGetProperty("replacement", out var replacement) &&
+                                      replacement.ValueKind == JsonValueKind.True,
+                        InitialBitrateKbps = root.TryGetProperty("bitrateKbps", out var initialBitrate) &&
+                                             initialBitrate.TryGetInt32(out var initialKbps) ? initialKbps : 0,
                         SessionId = root.TryGetProperty("sessionId", out var rsid) &&
                                     rsid.ValueKind == JsonValueKind.String
                             ? rsid.GetString() ?? string.Empty
@@ -921,7 +946,7 @@ public sealed partial class SignalingClient : IDisposable
                             ? rfid.GetString() ?? string.Empty
                             : string.Empty
                     };
-                    if (!string.IsNullOrEmpty(args.RouteId) || args.Unavailable)
+                    if (!args.Replacement && (!string.IsNullOrEmpty(args.RouteId) || args.Unavailable))
                     {
                         if (args.Unavailable) ReleaseRelayChannel(args.SessionId, args.Channel);
                         else if (!HoldRelayChannel(args.SessionId, args.Channel))

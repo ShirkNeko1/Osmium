@@ -161,6 +161,7 @@ public sealed partial class PeerDevicePage : Page
     private void ApplyLocalization()
     {
         MenuConnectItem.Text = LocalizationService.GetString("Peer_ConnectAction");
+        FileTransferButtonLabel.Text = LocalizationService.GetString("Peer_UploadFilesAction");
         WallpaperConnectLabel.Text = LocalizationService.GetString("Peer_StartControlAction");
         AutomationProperties.SetName(WallpaperConnectBtn, WallpaperConnectLabel.Text);
         MenuViewOnlyItem.Text = LocalizationService.GetString("Peer_ViewOnlyAction");
@@ -273,6 +274,7 @@ public sealed partial class PeerDevicePage : Page
     private void RefreshPeerDeviceState()
     {
         var dev = App.Engine.AccountService.FindPeerDevice(_targetDeviceId);
+        FileTransferButton.Visibility = dev?.IsComputerDevice == true ? Visibility.Visible : Visibility.Collapsed;
         bool hostStreaming = App.Engine.Coordinator.IsHostStreaming;
         if (dev == null)
         {
@@ -413,6 +415,9 @@ public sealed partial class PeerDevicePage : Page
         UpdateDockCooldownState();
         _ = UpdateWallpaperAsync();
     }
+
+    private void FileTransfer_Click(object sender, RoutedEventArgs e) =>
+        App.MainWindowInstance?.NavigateToFileTransfer(_targetDeviceId);
 
     private void UpdateDockPowerState(AccountDeviceDto? dev)
     {

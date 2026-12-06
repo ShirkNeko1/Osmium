@@ -19,19 +19,128 @@ namespace osmium::video
     };
     inline constexpr int kWanFullProfile = 0;
     inline constexpr int kWanMinBitrateKbps = 500;
-    inline constexpr int kWanStartBitrateKbps = 500;
 
     constexpr int DecreaseWanBitrateKbps(int bitrateKbps, int percent)
     {
         return (std::max)(kWanMinBitrateKbps, bitrateKbps * percent / 100);
     }
 
-    // Startup (no congestion seen yet) doubles per step; after a cut it probes +25%.
-    constexpr int IncreaseWanBitrateKbps(int bitrateKbps, int configuredBitrateKbps, bool startup)
+    constexpr int StartWanBitrateKbps(int ceilingKbps)
     {
-        const int stepKbps = startup ? bitrateKbps : std::clamp(bitrateKbps / 4, 60, 3000);
-        return (std::min)(configuredBitrateKbps, bitrateKbps + stepKbps);
+        return (std::min)(ceilingKbps, std::clamp(ceilingKbps / 4, 1500, 4500));
     }
+
+    class VideoBitrateProbe
+    {
+    public:
+        void Reset(uint64_t now)
+        {
+            *this = {};
+            lastChangeMs = now;
+        }
+
+        int Interrupt(uint64_t now, int current)
+        {
+            cleanSinceMs = 0;
+            cleanSamples = 0;
+            if (!previousKbps) return current;
+            const int rollback = (std::min)(current, previousKbps);
+            if (current > previousKbps) {
+                rejectedKbps = current;
+                cautiousUntilMs = now + 12'000;
+            }
+            previousKbps = 0;
+            failures = (std::min)(failures + 1U, 4U);
+            retryAtMs = now + (1250ULL << failures);
+            lastChangeMs = now;
+            return rollback;
+        }
+
+        void Cut(uint64_t now)
+        {
+            Interrupt(now, 0);
+            retryAtMs = (std::max)(retryAtMs, now + uint64_t{1400});
+        }
+
+        int Observe(uint64_t now, uint32_t rttMs, uint32_t lossPermille, int trafficKbps,
+                    int current, int applied, int ceiling, bool disruptiveEncoder, bool pressured)
+        {
+            if (pressured || lossPermille >= 20) return Interrupt(now, current);
+            if (!rttMs) return current;
+            if (lastFeedbackMs && now - lastFeedbackMs > FeedbackTimeout()) {
+                current = Interrupt(now, current);
+            }
+            lastFeedbackMs = now;
+            if (!bestRttMs || rttMs < bestRttMs) bestRttMs = rttMs;
+            const bool risingDelay = rttMs > bestRttMs + (std::max)(25U, bestRttMs / 3);
+            const bool probeDelay = previousKbps && rttMs > probeRttMs + (std::max)(20U, probeRttMs / 4);
+            if (risingDelay || probeDelay || lossPermille > 6) {
+                cleanSinceMs = 0;
+                cleanSamples = 0;
+                if (++noisySamples >= 2) return Interrupt(now, current);
+                return current;
+            }
+
+            noisySamples = 0;
+            if (!cleanSinceMs) cleanSinceMs = now;
+            if (applied != current || trafficKbps < current / 3) {
+                cleanSamples = 0;
+                return current;
+            }
+            if (previousKbps && now - lastChangeMs < (std::max)(200U, probeRttMs)) return current;
+            cleanSamples = (std::min)(cleanSamples + 1U, 3U);
+            const uint64_t settleMs = std::clamp<uint64_t>(rttMs * 2ULL + 200,
+                disruptiveEncoder ? 850 : 450, disruptiveEncoder ? 2000 : 1600);
+            if (previousKbps) {
+                if (now - lastChangeMs < settleMs || cleanSamples < 2) return current;
+                previousKbps = 0;
+                if (failures) --failures;
+            }
+            const bool cautious = now < cautiousUntilMs;
+            if (cautious) ceiling = (std::min)(ceiling, rejectedKbps * 9 / 10);
+            if (current >= ceiling || now < retryAtMs || now - lastChangeMs < settleMs ||
+                now - cleanSinceMs < 250 || cleanSamples < 2) return current;
+
+            const bool rapid = !cautious && failures == 0 && (!retryAtMs || now - cleanSinceMs >= 1400);
+            const int step = rapid ? std::clamp(current * 65 / 100, 500, 12000)
+                                   : std::clamp(current / 5, 120, 3500);
+            previousKbps = current;
+            lastChangeMs = now;
+            probeRttMs = rttMs;
+            cleanSamples = 0;
+            return (std::min)(ceiling, current + step);
+        }
+
+        int CheckTimeout(uint64_t now, int current)
+        {
+            if (previousKbps && now - lastFeedbackMs > FeedbackTimeout()) {
+                return Interrupt(now, current);
+            }
+            if (previousKbps && now - lastChangeMs > uint64_t{4500}) {
+                current = (std::min)(current, previousKbps);
+                previousKbps = 0;
+                cleanSamples = 0;
+                lastChangeMs = now;
+            }
+            return current;
+        }
+
+    private:
+        uint64_t FeedbackTimeout() const { return std::clamp(bestRttMs * 4ULL + 700, 1300ULL, 3500ULL); }
+
+        uint64_t lastChangeMs = 0;
+        uint64_t lastFeedbackMs = 0;
+        uint64_t cleanSinceMs = 0;
+        uint64_t retryAtMs = 0;
+        uint64_t cautiousUntilMs = 0;
+        int previousKbps = 0;
+        int rejectedKbps = 0;
+        uint32_t bestRttMs = 0;
+        uint32_t probeRttMs = 0;
+        uint32_t cleanSamples = 0;
+        uint32_t noisySamples = 0;
+        uint32_t failures = 0;
+    };
 
     constexpr int SelectWanVideoProfile(int current, int bitrateKbps, bool allowIncrease,
                                         int configuredBitrateKbps)

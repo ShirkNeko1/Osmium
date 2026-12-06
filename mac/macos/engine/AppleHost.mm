@@ -10,6 +10,7 @@
 #include <mbedtls/platform_util.h>
 #include "AndroidAudioEngine.h"
 #include "MobileTransport.h"
+#include "WanVideoPolicy.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -61,6 +62,7 @@
 
 using namespace osmium::mobile;
 namespace proto = osmium::proto;
+namespace video = osmium::video;
 namespace {
 constexpr int64_t kRemoteInputTag = 0x4f534d49554d;
 constexpr uint32_t kMaxVirtualDisplaySlots = 8;
@@ -538,16 +540,26 @@ struct Host {
     std::mutex auxMutex;
     std::deque<std::vector<uint8_t>> auxPackets;
     uint32_t frame = 0;
-    int width = 0, height = 0, fps = 0, bitrate = 0;
+    int width = 0, height = 0, fps = 0;
+    std::atomic<int> bitrate{0};
     bool encoderUsesRelay = false;
     int routeAtEncode = 0;
     int pathBitrate = 0;
+    video::VideoBitrateProbe bitrateProbe;
     uint64_t lastBitrateChange = 0;
-    bool rampDirectBitrate = false;
+    uint64_t lastAppliedFeedbackMs = 0;
+    uint32_t pathBaselineRttMs = 0;
+    uint64_t lastTrafficMs = 0;
+    std::atomic<uint64_t> sentVideoBytes{0};
+    std::atomic<uint64_t> lastVideoSendFailureMs{0};
     std::atomic<uint64_t> lastPeerFeedbackMs{0};
     std::atomic<uint8_t> lastPeerLossSteps{0};
+    std::atomic<uint16_t> lastPeerRttMs{0};
+    std::atomic<int> updatedBitrateLimit{0};
     CMVideoCodecType codec = kCMVideoCodecType_H264;
     static constexpr size_t auxCapacity = 2048;
+    // Eight file streams can each have up to 1024 blocks in flight.
+    static constexpr size_t maxQueuedAuxPackets = 12 * 1024;
 
     Host(MobileTransport& t, bool view, bool cursor, bool audio, const proto::AuthRequestPayload& p,
          CaptureConfig limits, bool allowPrivacy, NSString* wallpaper,
@@ -575,6 +587,8 @@ struct Host {
     void HidePrivacyScreen();
     void ResetEncoder();
     bool SetupEncoder();
+    void ResetBitratePath(int route, uint64_t now);
+    int VideoBitrateLimit(int requested, bool relay) const;
     void OnSample(CMSampleBufferRef sample);
     void OnAudioSample(CMSampleBufferRef sample);
     void ProcessAudio(MobileTransport& channel, const std::vector<uint8_t>& packet);
@@ -922,6 +936,23 @@ void Host::ResetEncoder() {
     });
 }
 
+int Host::VideoBitrateLimit(int requested, bool relay) const {
+    const int supported = relay ? 8000 : 60000;
+    const int ceiling = config.maxBitrate > 0 ? std::clamp(config.maxBitrate, 500, supported) : supported;
+    return std::clamp(requested > 0 ? requested : 6000, 500, ceiling);
+}
+
+void Host::ResetBitratePath(int route, uint64_t now) {
+    routeAtEncode = route;
+    lastBitrateChange = now;
+    lastAppliedFeedbackMs = lastPeerFeedbackMs.load();
+    lastTrafficMs = now;
+    sentVideoBytes.exchange(0);
+    lastVideoSendFailureMs.store(0);
+    pathBaselineRttMs = 0;
+    bitrateProbe.Reset(now);
+}
+
 bool Host::SetupEncoder() {
     const int nativeW = static_cast<int>(CGDisplayPixelsWide(display));
     const int nativeH = static_cast<int>(CGDisplayPixelsHigh(display));
@@ -940,8 +971,9 @@ bool Host::SetupEncoder() {
     height = std::max(2, static_cast<int>(nativeH * scale) & ~1);
     fps = cap(profile.desiredFps > 0 ? profile.desiredFps : 60, 10,
         cap(config.maxFps, 10, relay ? 60 : (isExtendedDisplay ? 144 : 120)));
-    bitrate = cap(profile.desiredBitrateKbps > 0 ? profile.desiredBitrateKbps : 6000, 1000,
-        cap(config.maxBitrate, 1000, relay ? 8000 : 60000));
+    const int ceiling = VideoBitrateLimit(profile.desiredBitrateKbps, relay);
+    bitrate.store(ceiling);
+    updatedBitrateLimit.store(0);
     NSDictionary* specification = nil;
     if (config.encoder == 1) {
         specification = @{(__bridge NSString*)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @YES};
@@ -967,14 +999,13 @@ bool Host::SetupEncoder() {
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFNumberRef)@(fps));
-    if (routeAtEncode != route) {
-        rampDirectBitrate = routeAtEncode != 0 && !relay &&
-            route != static_cast<int>(TransportRoute::LanIPv4);
-        routeAtEncode = route;
-        pathBitrate = rampDirectBitrate ? std::min(bitrate, 500) : bitrate;
-        lastBitrateChange = MobileTransport::NowMillis();
+    if (!pathBitrate || routeAtEncode != route) {
+        const bool wanDirect = !relay && route != static_cast<int>(TransportRoute::LanIPv4);
+        pathBitrate = wanDirect ? video::StartWanBitrateKbps(ceiling) : ceiling;
+        ResetBitratePath(route, MobileTransport::NowMillis());
     } else {
-        pathBitrate = rampDirectBitrate ? std::min(pathBitrate, bitrate) : bitrate;
+        if (pathBitrate > ceiling) bitrateProbe.Reset(MobileTransport::NowMillis());
+        pathBitrate = std::min(pathBitrate, ceiling);
     }
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef)@(pathBitrate * 1000));
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, (__bridge CFNumberRef)@2);
@@ -1096,24 +1127,48 @@ void Host::Encode(CVPixelBufferRef image, CMTime pts) {
         pts = CMTIME_IS_VALID(lastPts) ? CMTimeAdd(lastPts, CMTimeMake(1, fps)) : CMTimeMake(0, fps);
     lastPts = pts;
     const auto now = MobileTransport::NowMillis();
-    int target = pathBitrate;
+    const int limitUpdate = updatedBitrateLimit.exchange(0);
+    if (limitUpdate > 0) bitrate.store(limitUpdate);
+    const int ceiling = bitrate.load();
+    int target = bitrateProbe.CheckTimeout(now, pathBitrate);
+    if (target > ceiling) {
+        target = ceiling;
+        bitrateProbe.Reset(now);
+    }
     if (route != routeAtEncode) {
-        rampDirectBitrate = !relay && route != static_cast<int>(TransportRoute::LanIPv4);
-        target = rampDirectBitrate ? std::min(bitrate, 500) : bitrate;
-        routeAtEncode = route;
-        lastBitrateChange = now;
+        target = !relay && route != static_cast<int>(TransportRoute::LanIPv4)
+            ? video::StartWanBitrateKbps(ceiling) : std::min(target, ceiling);
+        ResetBitratePath(route, now);
         forceKey.store(true);
-    } else if (rampDirectBitrate && now - lastBitrateChange >= 1000 &&
-               now - lastPeerFeedbackMs.load() <= 1000) {
-        const auto loss = lastPeerLossSteps.load();
-        if (loss >= 25) target = std::max(500, pathBitrate * 3 / 4);
-        else if (loss <= 10) target = std::min(bitrate, pathBitrate + pathBitrate / 4);
-        lastBitrateChange = now;
+    } else if (const auto feedbackMs = lastPeerFeedbackMs.load(); feedbackMs > lastAppliedFeedbackMs &&
+               now >= feedbackMs && now - feedbackMs <= 1200) {
+        lastAppliedFeedbackMs = feedbackMs;
+        const uint32_t rtt = lastPeerRttMs.load();
+        const uint32_t loss = lastPeerLossSteps.load() * 2U;
+        int trafficKbps = 0;
+        if (rtt) {
+            trafficKbps = static_cast<int>(sentVideoBytes.exchange(0) * 8 / std::max<uint64_t>(1, now - lastTrafficMs));
+            lastTrafficMs = now;
+            if (!pathBaselineRttMs || rtt < pathBaselineRttMs) pathBaselineRttMs = rtt;
+        }
+        const auto lastFailure = lastVideoSendFailureMs.load();
+        const bool pressured = lastFailure && now >= lastFailure && now - lastFailure < 600;
+        const bool delay = pathBaselineRttMs && rtt >= pathBaselineRttMs + std::max(90U, pathBaselineRttMs / 2);
+        target = bitrateProbe.Observe(now, rtt, loss, trafficKbps, target, pathBitrate, ceiling, false, pressured || delay);
+        if ((loss >= 50U || (delay && loss >= 10U) || (pressured && loss >= 20U)) &&
+            now - lastBitrateChange >= 800) {
+            target = std::min(target, std::max(500, pathBitrate * 3 / 4));
+            bitrateProbe.Cut(now);
+        }
     }
     if (target != pathBitrate) {
-        pathBitrate = target;
-        VTSessionSetProperty(encoder, kVTCompressionPropertyKey_AverageBitRate,
-                             (__bridge CFNumberRef)@(pathBitrate * 1000));
+        if (VTSessionSetProperty(encoder, kVTCompressionPropertyKey_AverageBitRate,
+            (__bridge CFNumberRef)@(target * 1000)) == noErr) {
+            pathBitrate = target;
+            lastBitrateChange = now;
+        } else {
+            bitrateProbe.Cut(now);
+        }
     }
     NSDictionary* options = forceKey.exchange(false) ? @{(__bridge NSString*)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES} : nil;
     if (VTCompressionSessionEncodeFrame(encoder, image, pts, CMTimeMake(1, fps),
@@ -1174,7 +1229,11 @@ void Host::SendFrame(CMSampleBufferRef sample) {
     }
     const size_t chunks = (annexB.size() + chunkSize - 1) / chunkSize;
     // One relay frame must fit in the send queue without evicting itself.
-    if (chunks > (relay ? 96 : 8192)) { forceKey.store(true); return; }
+    if (chunks > (relay ? 96 : 8192)) {
+        lastVideoSendFailureMs.store(MobileTransport::NowMillis());
+        forceKey.store(true);
+        return;
+    }
     std::vector<uint8_t> packet(sizeof(proto::VideoChunkHeader) + chunkSize);
     auto* hdr = reinterpret_cast<proto::VideoChunkHeader*>(packet.data());
     hdr->frameId = ++frame;
@@ -1194,8 +1253,12 @@ void Host::SendFrame(CMSampleBufferRef sample) {
         const size_t offset = i * chunkSize;
         const size_t len = std::min(chunkSize, annexB.size() - offset);
         std::memcpy(packet.data() + sizeof(*hdr), annexB.data() + offset, len);
-        if (!transport.SendEncrypted(Type::VideoChunk, packet.data(), sizeof(*hdr) + len) && keyframe)
-            forceKey.store(true);
+        if (transport.SendEncrypted(Type::VideoChunk, packet.data(), sizeof(*hdr) + len)) {
+            sentVideoBytes.fetch_add(len, std::memory_order_relaxed);
+        } else {
+            lastVideoSendFailureMs.store(MobileTransport::NowMillis());
+            if (keyframe) forceKey.store(true);
+        }
         if (!relay && i % 8 == 7 && i + 1 < chunks)
             std::this_thread::sleep_for(std::chrono::microseconds(350));
     }
@@ -1234,7 +1297,7 @@ void Host::SendStatus() {
         @"nativeWidth": @(nativeW), @"nativeHeight": @(nativeH),
         @"streamWidth": @(width), @"streamHeight": @(height), @"fps": @(fps),
         @"transportRoute": @(transport.GetRoute()),
-        @"bitrateKbps": @(bitrate), @"displays": screens,
+        @"bitrateKbps": @(bitrate.load()), @"displays": screens,
         @"extendedDisplay": @(isExtendedDisplay),
         @"hostHdrEnabled": @(hostHdrEnabled), @"hdr": @(hdrActive),
         @"micPlayback": @(!viewOnly && !isExtendedDisplay && ((audioTransport.load() != nullptr) || transport.IsConnected())),
@@ -1354,10 +1417,13 @@ void Host::Process(const std::vector<uint8_t>& packet) {
         stop.store(true);
     } else if (type == Type::Ping && len == sizeof(proto::PingPongPayload)) {
         auto pong = *reinterpret_cast<const proto::PingPongPayload*>(data);
-        if (!OnRelay() && (pong.hdr.flags & proto::kPingFlagHasTelemetry) != 0) {
+        if ((pong.hdr.flags & proto::kPingFlagHasTelemetry) != 0) {
             lastPeerLossSteps.store((pong.hdr.flags >> 1) & 0x3FU);
+            lastPeerRttMs.store(pong.hdr.reserved);
             lastPeerFeedbackMs.store(MobileTransport::NowMillis());
         }
+        pong.hdr.flags = 0;
+        pong.hdr.reserved = 0;
         pong.hostTimeUs = MobileTransport::NowMicros();
         transport.SendEncrypted(Type::Pong, &pong, sizeof(pong));
     } else if (type == Type::ControlSwitchDisplay && len == sizeof(proto::ControlSwitchDisplayPayload)) {
@@ -1378,8 +1444,10 @@ void Host::Process(const std::vector<uint8_t>& packet) {
         const auto hdrReq = params->enableHdr != 0 ? 1 : 0;
         const bool hdrChanged = hdrReq != (profile.enableHdr != 0 ? 1 : 0);
         if (hdrChanged) hdrFallback = false;
-        reconfigure = w != profile.desiredWidth || h != profile.desiredHeight ||
-            f != profile.desiredFps || b != profile.desiredBitrateKbps || hdrChanged;
+        const bool captureChanged = w != profile.desiredWidth || h != profile.desiredHeight ||
+            f != profile.desiredFps || hdrChanged;
+        if (captureChanged) reconfigure = true;
+        else if (b != profile.desiredBitrateKbps) updatedBitrateLimit.store(VideoBitrateLimit(b, OnRelay()));
         profile.desiredWidth = w;
         profile.desiredHeight = h;
         profile.desiredFps = f;
@@ -1396,7 +1464,9 @@ void Host::Process(const std::vector<uint8_t>& packet) {
         lastSentCursorShape = 0xFFFF;
     } else if (type == Type::AuxData && !viewOnly && len > sizeof(*hdr) && len <= sizeof(*hdr) + auxCapacity) {
         std::lock_guard lock(auxMutex);
-        if (auxPackets.size() < 256) auxPackets.emplace_back(packet.begin() + sizeof(*hdr), packet.end());
+        if (auxPackets.size() < maxQueuedAuxPackets) {
+            auxPackets.emplace_back(packet.begin() + sizeof(*hdr), packet.end());
+        }
     } else if (type == Type::VideoIdrRequest || type == Type::VideoKeyChunkNack) {
         const uint64_t now = MobileTransport::NowMillis();
         if (now - lastKeyRequest < 300) return;
