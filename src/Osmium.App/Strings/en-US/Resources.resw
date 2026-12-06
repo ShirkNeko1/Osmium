@@ -224,8 +224,10 @@
   <data name="Set_SignalingServerDesc" xml:space="preserve"><value>Leave empty for the official server. Takes effect immediately.</value></data>
   <data name="Set_RelayOnly" xml:space="preserve"><value>Cloud relay only</value></data>
   <data name="Set_ConnectionMode" xml:space="preserve"><value>Connection method</value></data>
-  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>Direct first, Cloud Relay when that fails.</value></data>
-  <data name="Set_ConnModeAuto" xml:space="preserve"><value>Automatic (direct first, relay on failure)</value></data>
+  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>How this computer reaches other devices when it starts a remote session.</value></data>
+  <data name="Set_ConnModeAuto" xml:space="preserve"><value>Automatic</value></data>
+  <data name="Set_ConnModePunch" xml:space="preserve"><value>Peer-to-peer only</value></data>
+  <data name="Set_ConnModeDirect" xml:space="preserve"><value>Direct only</value></data>
   <data name="Set_ConnModeRelay" xml:space="preserve"><value>Cloud relay only</value></data>
   <data name="Set_ConservativeNatPunch" xml:space="preserve"><value>Conservative NAT Punch</value></data>
   <data name="Set_ConservativeNatPunchDesc" xml:space="preserve"><value>Lower local P2P probe concurrency if your router drops packets or stalls</value></data>
@@ -720,6 +722,11 @@
   <data name="Acc_RegistrationDisabled" xml:space="preserve"><value>Registration is unavailable on this server.</value></data>
   <data name="Conn_RelayFailed" xml:space="preserve"><value>Could not connect to Cloud Relay</value></data>
   <data name="Conn_SwitchingRelay" xml:space="preserve"><value>Direct connection unavailable, switching to Cloud Relay...</value></data>
+  <data name="Conn_DirectOnlyNoRelay" xml:space="preserve"><value>No direct path available with the current connection method...</value></data>
+  <data name="Conn_DirectOnlyFailed" xml:space="preserve"><value>Could not establish a direct connection, and the current connection method does not allow the Cloud Relay</value></data>
+  <data name="Conn_PunchOnlyFailed" xml:space="preserve"><value>Could not establish a peer-to-peer connection, and the current connection method does not allow the Cloud Relay</value></data>
+  <data name="Conn_ModeRelayRequired" xml:space="preserve"><value>The target device requires a Cloud Relay connection, which the current connection method does not allow</value></data>
+  <data name="Conn_HostRelayBlocked" xml:space="preserve"><value>The target device&#39;s connection method does not allow the Cloud Relay</value></data>
   <data name="Conn_PunchRetryingFmt" xml:space="preserve"><value>Retrying direct connection ({0}/{1})...</value></data>
   <data name="Conn_VerifyingRelay" xml:space="preserve"><value>Cloud relay active, verifying access code...</value></data>
   <data name="Session_ControlCenter" xml:space="preserve"><value>Control Center</value></data>

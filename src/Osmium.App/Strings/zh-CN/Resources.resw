@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
     <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
@@ -224,9 +224,11 @@
   <data name="Set_SignalingServerDesc" xml:space="preserve"><value>留空使用官方服务器，填写后立即生效</value></data>
   <data name="Set_RelayOnly" xml:space="preserve"><value>仅使用云端中继</value></data>
   <data name="Set_ConnectionMode" xml:space="preserve"><value>连接方式</value></data>
-  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>直连优先，失败时自动回退云端中继。</value></data>
-  <data name="Set_ConnModeAuto" xml:space="preserve"><value>自动（直连优先，失败回退中继）</value></data>
-  <data name="Set_ConnModeRelay" xml:space="preserve"><value>仅云端中继</value></data>
+  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>本机主动远控其他设备时的连线策略。</value></data>
+  <data name="Set_ConnModeAuto" xml:space="preserve"><value>自动</value></data>
+  <data name="Set_ConnModePunch" xml:space="preserve"><value>仅打洞</value></data>
+  <data name="Set_ConnModeDirect" xml:space="preserve"><value>仅直连</value></data>
+  <data name="Set_ConnModeRelay" xml:space="preserve"><value>仅中转</value></data>
   <data name="Set_ConservativeNatPunch" xml:space="preserve"><value>保守打洞模式</value></data>
   <data name="Set_ConservativeNatPunchDesc" xml:space="preserve"><value>路由器易断流或卡顿时开启，降低本端 P2P 探测并发</value></data>
   <data name="Set_ConnWarn" xml:space="preserve"><value>显示网络波动警告</value></data>
@@ -720,6 +722,11 @@
   <data name="Acc_RegistrationDisabled" xml:space="preserve"><value>此服务器暂未开放注册。</value></data>
   <data name="Conn_RelayFailed" xml:space="preserve"><value>云端中继连接失败</value></data>
   <data name="Conn_SwitchingRelay" xml:space="preserve"><value>直连通道不可达，正在自动切换云端中继...</value></data>
+  <data name="Conn_DirectOnlyNoRelay" xml:space="preserve"><value>当前连接方式下没有可用的直连通道...</value></data>
+  <data name="Conn_DirectOnlyFailed" xml:space="preserve"><value>无法建立直连，且当前连接方式不允许回退云端中继</value></data>
+  <data name="Conn_PunchOnlyFailed" xml:space="preserve"><value>无法建立点对点打洞连接，且当前连接方式不允许回退云端中继</value></data>
+  <data name="Conn_ModeRelayRequired" xml:space="preserve"><value>目标设备要求使用云端中继，与当前连接方式冲突</value></data>
+  <data name="Conn_HostRelayBlocked" xml:space="preserve"><value>目标设备的连接方式不允许使用云端中继</value></data>
   <data name="Conn_PunchRetryingFmt" xml:space="preserve"><value>直连通道重试中（第{0}/{1}次）...</value></data>
   <data name="Conn_VerifyingRelay" xml:space="preserve"><value>云端中继通道已建立，正在校验访问凭证...</value></data>
   <data name="Session_ControlCenter" xml:space="preserve"><value>控制中心</value></data>

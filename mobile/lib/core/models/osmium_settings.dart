@@ -28,6 +28,9 @@ enum ThemePreference { system, light, dark, monetSystem }
 
 enum VideoCodecPref { auto, h264, hevc, av1 }
 
+/// How an outgoing session may reach the host, mirroring the desktop setting.
+enum RemoteConnectionMode { auto, punchOnly, directOnly, relayOnly }
+
 class ConnectionHistoryEntry {
   const ConnectionHistoryEntry({
     required this.deviceId,
@@ -87,7 +90,7 @@ class OsmiumSettings {
     this.enableYuv444 = false,
     this.enableAudio = true,
     this.enableEncryption = true,
-    this.relayOnly = false,
+    this.connectionMode = RemoteConnectionMode.auto,
     this.conservativeNatPunch = false,
     this.signalingServerOverride = '',
     this.osdLevel = OsdLevel.compact,
@@ -188,7 +191,10 @@ class OsmiumSettings {
   final bool enableYuv444;
   final bool enableAudio;
   final bool enableEncryption;
-  final bool relayOnly;
+  final RemoteConnectionMode connectionMode;
+
+  /// Legacy view used by the connection pipeline.
+  bool get relayOnly => connectionMode == RemoteConnectionMode.relayOnly;
   final bool conservativeNatPunch;
   final String signalingServerOverride;
   final OsdLevel osdLevel;
@@ -229,7 +235,7 @@ class OsmiumSettings {
     bool? enableYuv444,
     bool? enableAudio,
     bool? enableEncryption,
-    bool? relayOnly,
+    RemoteConnectionMode? connectionMode,
     bool? conservativeNatPunch,
     String? signalingServerOverride,
     OsdLevel? osdLevel,
@@ -266,7 +272,7 @@ class OsmiumSettings {
       enableYuv444: enableYuv444 ?? this.enableYuv444,
       enableAudio: enableAudio ?? this.enableAudio,
       enableEncryption: enableEncryption ?? this.enableEncryption,
-      relayOnly: relayOnly ?? this.relayOnly,
+      connectionMode: connectionMode ?? this.connectionMode,
       conservativeNatPunch: conservativeNatPunch ?? this.conservativeNatPunch,
       signalingServerOverride:
           signalingServerOverride ?? this.signalingServerOverride,
@@ -306,6 +312,7 @@ class OsmiumSettings {
     'enableAudio': enableAudio,
     'enableEncryption': enableEncryption,
     'relayOnly': relayOnly,
+    'connectionMode': connectionMode.name,
     'conservativeNatPunch': conservativeNatPunch,
     'signalingServerOverride': signalingServerOverride,
     'osdLevel': osdLevel.index,
@@ -316,6 +323,17 @@ class OsmiumSettings {
     'keyboardOpacity': keyboardOpacity,
     'displayMode': displayMode.index,
   };
+
+  /// Reads the connection method, falling back to the flag older builds wrote.
+  static RemoteConnectionMode _connectionModeFromJson(Map<String, dynamic> json) {
+    final name = json['connectionMode']?.toString();
+    for (final mode in RemoteConnectionMode.values) {
+      if (mode.name == name) return mode;
+    }
+    return json['relayOnly'] == true
+        ? RemoteConnectionMode.relayOnly
+        : RemoteConnectionMode.auto;
+  }
 
   factory OsmiumSettings.fromJson(Map<String, dynamic> json) {
     T enumAt<T>(List<T> values, dynamic idx, T fallback) {
@@ -367,7 +385,7 @@ class OsmiumSettings {
       enableYuv444: json['enableYuv444'] == true,
       enableAudio: json['enableAudio'] != false,
       enableEncryption: json['enableEncryption'] != false,
-      relayOnly: json['relayOnly'] == true,
+      connectionMode: _connectionModeFromJson(json),
       conservativeNatPunch: json['conservativeNatPunch'] == true,
       signalingServerOverride:
           (json['signalingServerOverride'] ?? '').toString().trim(),

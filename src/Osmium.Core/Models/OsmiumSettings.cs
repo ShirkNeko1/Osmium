@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using Osmium.Core.Network;
 
@@ -43,40 +42,19 @@ public enum AudioChannelConfig
 /// <summary>
 /// How an outgoing remote session is allowed to reach the host.
 /// </summary>
-[JsonConverter(typeof(RemoteConnectionModeJsonConverter))]
 public enum RemoteConnectionMode
 {
-    /// <summary>Try a direct path first, fall back to the cloud relay when that fails.</summary>
+    /// <summary>Punch a direct path, fall back to the cloud relay when that fails.</summary>
     Auto = 0,
 
+    /// <summary>Only peer-to-peer (LAN, public address or NAT hole punching); never use the relay.</summary>
+    PunchOnly = 1,
+
+    /// <summary>Only addresses that are directly reachable; no NAT hole punching and no relay.</summary>
+    DirectOnly = 2,
+
     /// <summary>Always go through the cloud relay, never connect peer-to-peer.</summary>
-    RelayOnly = 1
-}
-
-/// <summary>
-/// Reads the connection method written by older builds, which also stored "PunchOnly" and
-/// "DirectOnly"; both collapse into <see cref="RemoteConnectionMode.Auto"/>.
-/// </summary>
-internal sealed class RemoteConnectionModeJsonConverter : JsonConverter<RemoteConnectionMode>
-{
-    public override RemoteConnectionMode Read(ref Utf8JsonReader reader, Type typeToConvert,
-        JsonSerializerOptions options)
-    {
-        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int number))
-            return number == 1 ? RemoteConnectionMode.RelayOnly : RemoteConnectionMode.Auto;
-        if (reader.TokenType == JsonTokenType.String)
-        {
-            string value = reader.GetString() ?? string.Empty;
-            return value.Equals(nameof(RemoteConnectionMode.RelayOnly), StringComparison.OrdinalIgnoreCase)
-                ? RemoteConnectionMode.RelayOnly
-                : RemoteConnectionMode.Auto;
-        }
-        reader.Skip();
-        return RemoteConnectionMode.Auto;
-    }
-
-    public override void Write(Utf8JsonWriter writer, RemoteConnectionMode value, JsonSerializerOptions options)
-        => writer.WriteStringValue(value.ToString());
+    RelayOnly = 3
 }
 
 public enum UiWindowDisplayMode

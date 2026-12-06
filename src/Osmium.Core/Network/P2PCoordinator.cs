@@ -1052,6 +1052,47 @@ public sealed partial class P2PCoordinator : IDisposable
         return bound;
     }
 
+    /// <summary>
+    /// Removes punch-dependent candidates (types such as "nat-s+1" / "nat-sh") from a candidate
+    /// JSON array. Used by <see cref="RemoteConnectionMode.DirectOnly"/>, which must only try addresses
+    /// that are reachable without NAT hole punching.
+    /// </summary>
+    private static string StripPunchCandidates(string candidatesJson)
+    {
+        if (string.IsNullOrWhiteSpace(candidatesJson) ||
+            string.Equals(candidatesJson, "[]", StringComparison.Ordinal))
+        {
+            return candidatesJson;
+        }
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(candidatesJson);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) return candidatesJson;
+
+            var sb = new StringBuilder(candidatesJson.Length);
+            sb.Append('[');
+            int kept = 0;
+            foreach (var candidate in doc.RootElement.EnumerateArray())
+            {
+                string type = candidate.TryGetProperty("type", out var typeEl) &&
+                              typeEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? typeEl.GetString() ?? string.Empty
+                    : string.Empty;
+                if (type.StartsWith("nat-", StringComparison.OrdinalIgnoreCase)) continue;
+                if (kept++ > 0) sb.Append(',');
+                sb.Append(candidate.GetRawText());
+            }
+
+            sb.Append(']');
+            return kept == doc.RootElement.GetArrayLength() ? candidatesJson : sb.ToString();
+        }
+        catch
+        {
+            return candidatesJson;
+        }
+    }
+
     public Task<(bool success, string message)> ConnectToSameAccountDeviceAsync(
         string targetDeviceId,
         bool viewOnly,
@@ -1175,7 +1216,11 @@ public sealed partial class P2PCoordinator : IDisposable
         string sessionId = Convert.ToHexString(sessionToken);
         var connectionMode = _settings.Settings.ConnectionMode;
         bool relayOnly = connectionMode == RemoteConnectionMode.RelayOnly;
-        _log.Info($"Connecting with method {connectionMode} (relayOnly={relayOnly})");
+        // "Direct only" must not punch through NAT, and neither punch-only nor direct-only may
+        // silently fall back to the cloud relay.
+        bool punchEnabled = connectionMode != RemoteConnectionMode.DirectOnly;
+        bool relayFallbackAllowed = connectionMode is RemoteConnectionMode.Auto or RemoteConnectionMode.RelayOnly;
+        _log.Info($"Connecting with method {connectionMode} (punch={punchEnabled}, relayFallback={relayFallbackAllowed})");
         IntPtr transport = IntPtr.Zero;
         IntPtr audioTransport = IntPtr.Zero;
         Task<(IntPtr Handle, string CandidatesJson)>? preTransportTask = null;
@@ -1340,6 +1385,12 @@ public sealed partial class P2PCoordinator : IDisposable
                         return (true, Tr("Conn_InvalidCode", "Incorrect access code"));
                     }
 
+                    if (string.Equals(rej.Code, "RELAY_NOT_ALLOWED", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (true, Tr("Conn_HostRelayBlocked",
+                            "The target device's connection method does not allow the Cloud Relay"));
+                    }
+
                     return string.IsNullOrWhiteSpace(rej.Reason)
                         ? (true, Tr("Conn_RejectedCode", "Connection rejected - {0}", rej.Code))
                         : (true, Tr("Conn_Rejected", "Connection rejected {0}: {1}", rej.Code, rej.Reason));
@@ -1433,6 +1484,12 @@ public sealed partial class P2PCoordinator : IDisposable
                 authTag = ComputeAccessAuthTag(effectiveCode, sessionToken, challengeNonce, clientPubBytes,
                     hostPubBytes);
 
+                if (challenge.RelayOnly && !relayFallbackAllowed)
+                {
+                    return (false, Tr("Conn_ModeRelayRequired",
+                        "The host requires a Cloud Relay connection, which the selected connection method does not allow"));
+                }
+
                 relayOnly |= challenge.RelayOnly;
                 if (!relayOnly && _settings.Settings.StunPortOverride <= 0 &&
                     !string.IsNullOrWhiteSpace(challenge.StunHost) && challenge.StunPort > 0)
@@ -1463,9 +1520,15 @@ public sealed partial class P2PCoordinator : IDisposable
                     return (false, Tr("Conn_BindFailed", "Unable to bind local UDP transport port"));
                 }
 
-                // Relay-only sessions advertise no direct candidates at all.
+                // "Direct only" advertises only addresses the peer can reach without punching.
                 string advertisedCandidatesJson = localCandidatesJson;
                 string advertisedAudioCandidatesJson = localAudioCandidatesJson;
+                if (!punchEnabled)
+                {
+                    advertisedCandidatesJson = StripPunchCandidates(localCandidatesJson);
+                    advertisedAudioCandidatesJson = StripPunchCandidates(localAudioCandidatesJson);
+                    _log.Info("Direct-only mode: advertised candidates exclude NAT punching endpoints");
+                }
 
                 ReportStage(Tr("Conn_VerifyingAuth", "Verifying access code..."));
 
@@ -1541,8 +1604,15 @@ public sealed partial class P2PCoordinator : IDisposable
                     NativeMethods.Osmium_SetTransportPunchHint(audioTransport, 0, bridge.SamePublicNetwork ? 1 : 0);
                 }
 
+                // "Direct only" also refuses the peer's punch-dependent endpoints, otherwise
+                // ConnectPeerP2P would still punch through the NAT.
                 string peerCandidatesJson = bridge.CandidatesJson;
                 string peerAudioCandidatesJson = bridge.AudioCandidatesJson;
+                if (!punchEnabled)
+                {
+                    peerCandidatesJson = StripPunchCandidates(bridge.CandidatesJson);
+                    peerAudioCandidatesJson = StripPunchCandidates(bridge.AudioCandidatesJson);
+                }
 
                 var videoPunchDoneTcs =
                     new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1643,7 +1713,12 @@ public sealed partial class P2PCoordinator : IDisposable
                             }
 
                             bool audioReady = audioPunchOk != 0;
-                            if (!audioReady && !audioCt.IsCancellationRequested)
+                            if (!audioReady && !relayFallbackAllowed)
+                            {
+                                _log.Info("Independent audio skipped: connection method forbids the cloud relay");
+                            }
+
+                            if (!audioReady && relayFallbackAllowed && !audioCt.IsCancellationRequested)
                             {
                                 try
                                 {
@@ -1876,6 +1951,20 @@ public sealed partial class P2PCoordinator : IDisposable
                 bool connected = punched;
                 if (!connected)
                 {
+                    if (!relayFallbackAllowed)
+                    {
+                        ReportStage(Tr("Conn_DirectOnlyNoRelay",
+                            "No direct connection possible with the current connection method..."));
+                        string directState =
+                            skipDirectVideo ? "no usable direct candidates" : "direct connection failed";
+                        _log.Warn($"Connection method {connectionMode} forbids the cloud relay ({directState})");
+                        return (false, connectionMode == RemoteConnectionMode.DirectOnly
+                            ? Tr("Conn_DirectOnlyFailed",
+                                "Could not establish a direct connection, and this connection method does not allow the Cloud Relay")
+                            : Tr("Conn_PunchOnlyFailed",
+                                "Could not establish a peer-to-peer connection, and this connection method does not allow the Cloud Relay"));
+                    }
+
                     if (!skipDirectVideo)
                     {
                         ReportStage(Tr("Conn_SwitchingRelay",
@@ -1961,7 +2050,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         () => NativeMethods.Osmium_AuthenticateClient(transport, authTag, in clientCfg, authTimeoutMs),
                         ct);
 
-                    if (authRes == 0 && transportRoute != 4)
+                    if (authRes == 0 && transportRoute != 4 && relayFallbackAllowed)
                     {
                         if (await SwitchToCloudRelayAsync())
                         {
@@ -1975,6 +2064,10 @@ public sealed partial class P2PCoordinator : IDisposable
                                 () => NativeMethods.Osmium_AuthenticateClient(transport, authTag, in clientCfg, 10000),
                                 ct);
                         }
+                    }
+                    else if (authRes == 0 && !relayFallbackAllowed)
+                    {
+                        _log.Warn($"Connection method {connectionMode} forbids the relay fallback after a failed direct handshake");
                     }
 
                     if (authRes == 1 && bridge.ChatSupported)

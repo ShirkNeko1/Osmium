@@ -1821,10 +1821,18 @@ class _MeTabState extends ConsumerState<MeTab> {
                                   startAction: const OsmiumPrefIcon(
                                     Icons.cloud_outlined,
                                   ),
-                                  items: const ['自动（直连优先，失败回退中继）', '仅云端中继'],
-                                  selectedIndex: s.relayOnly ? 1 : 0,
+                                  items: const [
+                                    '自动',
+                                    '仅打洞',
+                                    '仅直连',
+                                    '仅中转',
+                                  ],
+                                  selectedIndex: s.connectionMode.index,
                                   onSelectedIndexChange: (i) => _update(
-                                    s.copyWith(relayOnly: i == 1),
+                                    s.copyWith(
+                                      connectionMode:
+                                          RemoteConnectionMode.values[i],
+                                    ),
                                   ),
                                 ),
                                 const OsmiumCardDivider(),

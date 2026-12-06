@@ -461,7 +461,13 @@ class RemoteSessionController extends ChangeNotifier {
     }
 
     final epoch = ++_connectEpoch;
-    final relayOnly = _settings.relayOnly;
+    final connectionMode = _settings.connectionMode;
+    final relayOnly = connectionMode == RemoteConnectionMode.relayOnly;
+    // "Direct only" must not punch through NAT; punch-only and direct-only may
+    // never fall back to the cloud relay.
+    final punchEnabled = connectionMode != RemoteConnectionMode.directOnly;
+    final relayFallbackAllowed = connectionMode == RemoteConnectionMode.auto ||
+        relayOnly;
     _cancelling = false;
     _request = req;
     _hostName = req.targetDeviceName;
@@ -622,8 +628,8 @@ class RemoteSessionController extends ChangeNotifier {
     try {
       final engineFactory = _isolateEngineFactory;
       engine.setNatPunchConservative(_settings.conservativeNatPunch);
-      final preStunHost = relayOnly ? null : signaling.advertisedStunHost;
-      final preStunPort = relayOnly ? 0 : signaling.advertisedStunPort;
+      final preStunHost = punchEnabled ? signaling.advertisedStunHost : null;
+      final preStunPort = punchEnabled ? signaling.advertisedStunPort : 0;
 
       final nativeExtSpec = req.extendedDisplay
           ? resolveNativeExtendedDisplaySpec()
@@ -758,7 +764,7 @@ class RemoteSessionController extends ChangeNotifier {
 
       Future<(int, String)?> claimProbe(Future<(int, String)?> probe) async {
         try {
-          final res = relayOnly
+          final res = !punchEnabled
               ? await probe
               : await probe.timeout(const Duration(milliseconds: 3500));
           if (res != null) return res;
@@ -786,7 +792,8 @@ class RemoteSessionController extends ChangeNotifier {
       var transportRes = await claimProbe(preTransportFuture);
       preTransportFuture = null;
 
-      if (!relayOnly &&
+      if (punchEnabled &&
+          !relayOnly &&
           !aborted() &&
           transportRes != null &&
           !transportRes.$2.contains('"srflx"') &&
@@ -830,14 +837,25 @@ class RemoteSessionController extends ChangeNotifier {
         }
       }
 
+      final advertisedCandidatesJson = relayOnly
+          ? '[]'
+          : (punchEnabled
+                ? localCandidatesJson
+                : _stripPunchCandidates(localCandidatesJson));
+      final advertisedAudioCandidatesJson = relayOnly
+          ? '[]'
+          : (punchEnabled
+                ? localAudioCandidatesJson
+                : _stripPunchCandidates(localAudioCandidatesJson));
+
       final authSent = signaling.sendConnectAuth(
         sessionId: sid,
         targetDeviceId: req.targetDeviceId,
         authTagBase64: challenge.boundAuth
             ? base64Encode(material.bindSignalingAuthTag())
             : material.authTagBase64,
-        candidatesJson: relayOnly ? '[]' : localCandidatesJson,
-        audioCandidatesJson: relayOnly ? '[]' : localAudioCandidatesJson,
+        candidatesJson: advertisedCandidatesJson,
+        audioCandidatesJson: advertisedAudioCandidatesJson,
       );
       if (!authSent) {
         _fail('信令连接已断开，请重试');
@@ -848,8 +866,8 @@ class RemoteSessionController extends ChangeNotifier {
         if (!aborted() && !bridgeComp.isCompleted) {
           signaling.sendBridgeCandidates(
             sessionId: sid,
-            candidatesJson: relayOnly ? '[]' : localCandidatesJson,
-            audioCandidatesJson: relayOnly ? '[]' : localAudioCandidatesJson,
+            candidatesJson: advertisedCandidatesJson,
+            audioCandidatesJson: advertisedAudioCandidatesJson,
           );
         }
       });
@@ -895,13 +913,18 @@ class RemoteSessionController extends ChangeNotifier {
               audioSessionToken: audioSessionToken,
               bridge: bridge,
               relayOnly: relayOnly,
+              allowRelay: relayFallbackAllowed,
+              punchEnabled: punchEnabled,
               engineFactory: engineFactory,
             ),
           );
         }
       }
 
-      final peerCandidates = bridge.candidatesJson.trim();
+      var peerCandidates = bridge.candidatesJson.trim();
+      if (!punchEnabled) {
+        peerCandidates = _stripPunchCandidates(peerCandidates).trim();
+      }
       final skipDirectVideo = relayOnly ||
           peerCandidates.isEmpty || peerCandidates == '[]';
       const maxDirectAttempts = 2;
@@ -920,8 +943,8 @@ class RemoteSessionController extends ChangeNotifier {
           if (attempt > 1) {
             signaling.sendBridgeCandidates(
               sessionId: sid,
-              candidatesJson: localCandidatesJson,
-              audioCandidatesJson: localAudioCandidatesJson,
+              candidatesJson: advertisedCandidatesJson,
+              audioCandidatesJson: advertisedAudioCandidatesJson,
             );
           }
           final attemptStartMs = DateTime.now().millisecondsSinceEpoch;
@@ -1033,6 +1056,14 @@ class RemoteSessionController extends ChangeNotifier {
       final punched = await tryDirectVideo();
       if (aborted()) return;
       if (!punched) {
+        if (!relayFallbackAllowed) {
+          _fail(
+            connectionMode == RemoteConnectionMode.directOnly
+                ? '无法建立直连，当前连接方式不允许使用云端中继'
+                : '无法建立点对点连接，当前连接方式不允许使用云端中继',
+          );
+          return;
+        }
         usedRelay = await switchToRelay();
         if (aborted()) return;
         if (!usedRelay) {
@@ -1076,7 +1107,7 @@ class RemoteSessionController extends ChangeNotifier {
       var authOutcome = await authenticate(relay: usedRelay);
       if (aborted()) return;
 
-      if (authOutcome.$1 == 0 && !usedRelay && _relayAttempts == 0) {
+      if (authOutcome.$1 == 0 && !usedRelay && relayFallbackAllowed && _relayAttempts == 0) {
         if (await switchToRelay()) {
           usedRelay = true;
           engine.setTransportKcpEnabled(
@@ -1515,6 +1546,24 @@ class RemoteSessionController extends ChangeNotifier {
     }
   }
 
+  /// Drops NAT-punch candidates so only directly reachable addresses remain.
+  static String _stripPunchCandidates(String candidatesJson) {
+    final trimmed = candidatesJson.trim();
+    if (trimmed.isEmpty || trimmed == '[]') return candidatesJson;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is! List) return candidatesJson;
+      final kept = decoded.where((entry) {
+        if (entry is! Map) return true;
+        final type = (entry['type'] ?? '').toString();
+        return !type.startsWith('nat-');
+      }).toList();
+      return kept.length == decoded.length ? candidatesJson : jsonEncode(kept);
+    } catch (_) {
+      return candidatesJson;
+    }
+  }
+
   Future<void> _setupAudioTransportAsync({
     required int epoch,
     required String sessionId,
@@ -1522,6 +1571,8 @@ class RemoteSessionController extends ChangeNotifier {
     required Uint8List audioSessionToken,
     required BridgeReadyEvent bridge,
     required bool relayOnly,
+    required bool allowRelay,
+    required bool punchEnabled,
     required OsmiumEngine Function() engineFactory,
   }) async {
     bool aborted() => _isStale(epoch);
@@ -1538,8 +1589,11 @@ class RemoteSessionController extends ChangeNotifier {
     try {
       var audioConnected = false;
       final audioCandidates = bridge.audioCandidatesJson.trim();
+      final directAudioCandidates = punchEnabled
+          ? audioCandidates
+          : _stripPunchCandidates(audioCandidates).trim();
       final skipDirectAudio = relayOnly ||
-          audioCandidates.isEmpty || audioCandidates == '[]';
+          directAudioCandidates.isEmpty || directAudioCandidates == '[]';
       if (!skipDirectAudio) {
         for (var attempt = 1; attempt <= 2; attempt++) {
           if (aborted()) return;
@@ -1549,7 +1603,7 @@ class RemoteSessionController extends ChangeNotifier {
               engineFactory,
               audioAddr,
               audioSessionToken,
-              audioCandidates,
+              directAudioCandidates,
               1800,
             ),
           );
@@ -1562,7 +1616,7 @@ class RemoteSessionController extends ChangeNotifier {
         }
       }
 
-      if (!audioConnected && !aborted()) {
+      if (!audioConnected && !aborted() && allowRelay) {
         RelayFallbackEvent? allocation;
         var arToken = bridge.audioRelayToken;
         if (!skipDirectAudio || arToken.trim().isEmpty) {
