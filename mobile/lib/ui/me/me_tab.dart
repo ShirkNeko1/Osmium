@@ -1817,7 +1817,7 @@ class _MeTabState extends ConsumerState<MeTab> {
                                 const OsmiumCardDivider(),
                                 MiuixOverlayDropdownPreference(
                                   title: '连接方式',
-                                  summary: '仅影响本机主动发起的连接',
+                                  summary: '仅作用于本机发起的连接；仅打洞/仅直连 35 秒未连上会回到自动',
                                   startAction: const OsmiumPrefIcon(
                                     Icons.cloud_outlined,
                                   ),

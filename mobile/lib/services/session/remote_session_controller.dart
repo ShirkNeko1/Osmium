@@ -27,6 +27,9 @@ import 'community_relay_connection.dart';
 import 'port_mapping_client.dart';
 import 'remote_chat_service.dart';
 
+/// How long "punch only" / "direct only" keep their promise before behaving like Auto.
+const Duration strictModeGrace = Duration(seconds: 35);
+
 enum SessionPhase {
   idle,
   requesting,
@@ -464,10 +467,11 @@ class RemoteSessionController extends ChangeNotifier {
     final connectionMode = _settings.connectionMode;
     final relayOnly = connectionMode == RemoteConnectionMode.relayOnly;
     // "Direct only" must not punch through NAT; punch-only and direct-only may
-    // never fall back to the cloud relay.
-    final punchEnabled = connectionMode != RemoteConnectionMode.directOnly;
-    final relayFallbackAllowed = connectionMode == RemoteConnectionMode.auto ||
-        relayOnly;
+    // never fall back to the cloud relay — until the strict window runs out.
+    var punchEnabled = connectionMode != RemoteConnectionMode.directOnly;
+    var relayFallbackAllowed =
+        connectionMode == RemoteConnectionMode.auto || relayOnly;
+    final strictDeadline = DateTime.now().add(strictModeGrace);
     _cancelling = false;
     _request = req;
     _hostName = req.targetDeviceName;
@@ -914,6 +918,7 @@ class RemoteSessionController extends ChangeNotifier {
               bridge: bridge,
               relayOnly: relayOnly,
               allowRelay: relayFallbackAllowed,
+              strictDeadline: relayFallbackAllowed ? null : strictDeadline,
               punchEnabled: punchEnabled,
               engineFactory: engineFactory,
             ),
@@ -1057,12 +1062,19 @@ class RemoteSessionController extends ChangeNotifier {
       if (aborted()) return;
       if (!punched) {
         if (!relayFallbackAllowed) {
-          _fail(
-            connectionMode == RemoteConnectionMode.directOnly
-                ? '无法建立直连，当前连接方式不允许使用云端中继'
-                : '无法建立点对点连接，当前连接方式不允许使用云端中继',
-          );
-          return;
+          // Punch-only and direct-only hold for 35 seconds, then behave like Auto.
+          final remaining = strictDeadline.difference(DateTime.now());
+          if (remaining > Duration.zero) {
+            _setPhase(
+              SessionPhase.negotiatingTransport,
+              '当前连接方式无法直连，${remaining.inSeconds + 1} 秒后回到自动模式...',
+            );
+            await Future<void>.delayed(remaining);
+            if (aborted()) return;
+          }
+          punchEnabled = true;
+          relayFallbackAllowed = true;
+          _setPhase(SessionPhase.negotiatingTransport, '连接超时，已回到自动模式');
         }
         usedRelay = await switchToRelay();
         if (aborted()) return;
@@ -1572,6 +1584,7 @@ class RemoteSessionController extends ChangeNotifier {
     required BridgeReadyEvent bridge,
     required bool relayOnly,
     required bool allowRelay,
+    required DateTime? strictDeadline,
     required bool punchEnabled,
     required OsmiumEngine Function() engineFactory,
   }) async {
@@ -1616,7 +1629,20 @@ class RemoteSessionController extends ChangeNotifier {
         }
       }
 
-      if (!audioConnected && !aborted() && allowRelay) {
+      if (!audioConnected && !aborted()) {
+        // Strict modes hold the relay until their window closes, then act like Auto.
+        final hold = strictDeadline?.difference(DateTime.now());
+        if (hold != null && hold > Duration.zero) {
+          final step = const Duration(milliseconds: 250);
+          var left = hold;
+          while (left > Duration.zero && !aborted()) {
+            await Future<void>.delayed(left < step ? left : step);
+            left = strictDeadline!.difference(DateTime.now());
+          }
+        }
+      }
+
+      if (!audioConnected && !aborted() && (allowRelay || strictDeadline != null)) {
         RelayFallbackEvent? allocation;
         var arToken = bridge.audioRelayToken;
         if (!skipDirectAudio || arToken.trim().isEmpty) {
