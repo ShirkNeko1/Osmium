@@ -23,6 +23,9 @@ class OsmiumStrings {
   static const String size = '大小';
   static const String opacity = '透明度';
   static const String defaultPreset = '默认';
+  static const String vrchatPreset = 'VRChat';
+  static const String copyPreset = '复制当前方案';
+  static const String builtInPresetNotice = '内置预设不可删除，可复制一份修改';
   static const String presetNumberPrefix = '方案 ';
 
   // Config export / import.
@@ -52,10 +55,11 @@ class OsmiumStrings {
   static const String lookSpeed = '滑动速度';
   static const String lookSensitivity = '滑动灵敏度';
   static const String sprintShift = '摇杆叠加 Shift';
-  static const String sprintMiddle = '摇杆叠加中键';
+  static const String stickAsWheel = '摇杆作滚轮';
   static const String tapAsTouch = '触摸模式';
   static const String tapAsMouse = '鼠标模式';
   static const String middleKey = '中键';
+  static const String wheelKey = '滚轮';
 
   // Key picker.
   static const String pickKey = '选择按键';

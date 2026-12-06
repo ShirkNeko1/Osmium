@@ -53,6 +53,10 @@ class SessionView extends StatefulWidget {
     required this.onOpenTouchEditor,
     this.onEditTouchButton,
     this.onApplyTouchEditing,
+    this.touchEditorOpen = false,
+    this.onCloseTouchEditor,
+    this.touchTapMode = false,
+    this.onTapModeChanged,
     required this.onDisconnect,
     required this.onRetry,
     this.chatOpen = false,
@@ -89,6 +93,10 @@ class SessionView extends StatefulWidget {
   final VoidCallback onOpenTouchEditor;
   final ValueChanged<TouchButtonSpec>? onEditTouchButton;
   final VoidCallback? onApplyTouchEditing;
+  final bool touchEditorOpen;
+  final VoidCallback? onCloseTouchEditor;
+  final bool touchTapMode;
+  final ValueChanged<bool>? onTapModeChanged;
   final VoidCallback onDisconnect;
   final VoidCallback onRetry;
   final bool chatOpen;
@@ -359,6 +367,10 @@ class _SessionViewState extends State<SessionView>
               onButtonsChanged: widget.onTouchButtonsChanged,
               onEditButton: widget.onEditTouchButton,
               onApply: widget.onApplyTouchEditing,
+              editorOpen: widget.touchEditorOpen,
+              onCloseEditor: widget.onCloseTouchEditor,
+              tapAsTouch: widget.touchTapMode,
+              onTapModeChanged: widget.onTapModeChanged,
             ),
           ),
 

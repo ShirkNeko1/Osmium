@@ -1,10 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/osmium_constants.dart';
 import '../../../core/constants/osmium_strings.dart';
-import '../../../core/models/host_status.dart';
 import '../../../core/models/osmium_settings.dart';
 import '../../../core/models/touch_key_layout.dart';
 import '../../../core/theme/osmium_theme.dart';
@@ -31,6 +31,10 @@ class TouchKeyOverlay extends StatefulWidget {
     this.devicePixelRatio = 1.0,
     this.onEditButton,
     this.onApply,
+    this.editorOpen = false,
+    this.onCloseEditor,
+    this.tapAsTouch = false,
+    this.onTapModeChanged,
   });
 
   final RemoteSessionController controller;
@@ -44,6 +48,14 @@ class TouchKeyOverlay extends StatefulWidget {
 
   /// Floating Apply button in edit mode: commits staged edits and exits.
   final VoidCallback? onApply;
+
+  /// When the layout editor is open, tapping empty picture closes it.
+  final bool editorOpen;
+  final VoidCallback? onCloseEditor;
+
+  /// Persisted tap mode: false = mouse click at cursor, true = tapped spot.
+  final bool tapAsTouch;
+  final ValueChanged<bool>? onTapModeChanged;
 
   /// In game mode the free side of the screen steers with a drag (relative
   /// mouse movement) and clicks on tap.
@@ -69,19 +81,24 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
   /// interferes with a Shift pressed by another virtual button.
   bool _sprintShiftHeld = false;
 
-  /// Mouse button held by a middle-button stick.
-  int? _sprintMouseHeld;
-
-  /// Whether a tap on the picture sends a touch instead of a mouse click.
-  bool _tapAsTouch = false;
+  /// Current stick offset while acting as a mouse wheel. A timer keeps
+  /// scrolling while the stick is held off-center, like a real wheel.
+  Offset _wheelOffset = Offset.zero;
+  double _wheelRadius = 1.0;
+  Timer? _wheelTimer;
 
   /// Button being dragged. Kept locally so a pan only rebuilds this overlay;
   /// persisting on every frame was writing SharedPreferences at 60 fps and
   /// made dragging feel heavily damped.
   TouchButtonSpec? _draggingButton;
 
+  /// Button currently being resized via its corner handle.
+  TouchButtonSpec? _resizingButton;
+
   @override
   void dispose() {
+    _wheelTimer?.cancel();
+    _wheelTimer = null;
     _releaseStickKeys();
     super.dispose();
   }
@@ -95,10 +112,9 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       widget.controller.sendKey(WinKeys.shift, false);
       _sprintShiftHeld = false;
     }
-    if (_sprintMouseHeld != null) {
-      widget.controller.sendMouseButton(_sprintMouseHeld!, false);
-      _sprintMouseHeld = null;
-    }
+    _wheelTimer?.cancel();
+    _wheelTimer = null;
+    _wheelOffset = Offset.zero;
   }
 
   void _trigger(TouchButtonSpec button) {
@@ -127,7 +143,35 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     }
   }
 
+  void _startWheelTimer() {
+    if (_wheelTimer != null) return;
+    // Mouse wheel needs Windows WHEEL_DELTA (120) units per notch. Fire every
+    // 40ms so a fully pushed stick scrolls ~1 notch/tick, scaling with how
+    // far the stick is tilted. Sign: stick up (dy<0) scrolls up (dy>0).
+    _wheelTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
+      if (!mounted) return;
+      final off = _wheelOffset;
+      if (off.distance < 2) return;
+      const notch = 120.0;
+      final dx = (off.dx / _wheelRadius * notch).round();
+      final dy = (-off.dy / _wheelRadius * notch).round();
+      if (dx != 0 || dy != 0) {
+        widget.controller.sendMouseWheel(dx: dx, dy: dy);
+      }
+    });
+  }
+
   void _onStickDirection(TouchButtonSpec button, Offset delta, double radius) {
+    // Wheel mode: the stick scrolls continuously while held off-center,
+    // like a real wheel. Speed scales with how far it is pushed; releasing
+    // (onRelease -> _releaseStickKeys) stops the timer.
+    if (button.stickAsWheel) {
+      _wheelOffset = delta;
+      _wheelRadius = math.max(1.0, radius);
+      _startWheelTimer();
+      return;
+    }
+
     final labels = button.stickLabels.isEmpty
         ? touchStickPalette
         : button.stickLabels;
@@ -192,7 +236,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       }
     }
 
-    // Sprint: hold Shift / middle mouse while the stick points somewhere.
+    // Sprint: hold Shift while the stick points somewhere.
     final moving = wantedKeys.isNotEmpty;
     final needShift = button.sprintShift && moving;
     if (needShift && !_sprintShiftHeld) {
@@ -201,15 +245,6 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     } else if (!needShift && _sprintShiftHeld) {
       widget.controller.sendKey(WinKeys.shift, false);
       _sprintShiftHeld = false;
-    }
-
-    final needMiddle = button.sprintMiddle && moving;
-    if (needMiddle && _sprintMouseHeld == null) {
-      widget.controller.sendMouseButton(2, true);
-      _sprintMouseHeld = 2;
-    } else if (!needMiddle && _sprintMouseHeld != null) {
-      widget.controller.sendMouseButton(_sprintMouseHeld!, false);
-      _sprintMouseHeld = null;
     }
   }
 
@@ -244,6 +279,34 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     widget.onButtonsChanged(buttons);
   }
 
+  void _beginResize(TouchButtonSpec button) {
+    if (_resizingButton?.id != button.id) {
+      setState(() => _resizingButton = button);
+    }
+  }
+
+  void _updateResize(Offset delta, Size area) {
+    final current = _resizingButton;
+    if (current == null) return;
+    final base = math.min(area.width, area.height);
+    // Dragging the bottom-right handle outward grows the button. Use the
+    // diagonal projection so both horizontal and vertical drags work.
+    final grow = (delta.dx + delta.dy) / 2;
+    final nextSize =
+        (current.size + grow / math.max(1.0, base)).clamp(0.06, 0.34);
+    setState(() => _resizingButton = current.copyWith(size: nextSize));
+  }
+
+  void _endResize() {
+    final dropped = _resizingButton;
+    if (dropped == null) return;
+    setState(() => _resizingButton = null);
+    final buttons = widget.buttons
+        .map((b) => b.id == dropped.id ? dropped : b)
+        .toList();
+    widget.onButtonsChanged(buttons);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.enabled) return const SizedBox.shrink();
@@ -268,7 +331,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
                   controller: widget.controller,
                   lookSpeed: widget.lookSpeed,
                   lookSensitivity: widget.lookSensitivity,
-                  tapAsTouch: _tapAsTouch,
+                  tapAsTouch: widget.tapAsTouch,
                   displayMode: widget.displayMode,
                   devicePixelRatio: widget.devicePixelRatio,
                 ),
@@ -279,11 +342,22 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
                 top: 12,
                 left: 12,
                 child: _ModeChip(
-                  label: _tapAsTouch
+                  label: widget.tapAsTouch
                       ? OsmiumStrings.tapAsTouch
                       : OsmiumStrings.tapAsMouse,
-                  icon: _tapAsTouch ? Icons.touch_app : Icons.mouse,
-                  onTap: () => setState(() => _tapAsTouch = !_tapAsTouch),
+                  icon: widget.tapAsTouch ? Icons.touch_app : Icons.mouse,
+                  onTap: () =>
+                      widget.onTapModeChanged?.call(!widget.tapAsTouch),
+                ),
+              ),
+            // While the editor is open, this sits above the look pad but
+            // below the buttons: empty taps close the editor, button taps
+            // still reach the buttons (and open their level-2 view).
+            if (widget.editorOpen)
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onCloseEditor,
                 ),
               ),
             for (final button in widget.buttons)
@@ -313,8 +387,11 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     );
   }
 
-  TouchButtonSpec _displayButton(TouchButtonSpec button) =>
-      _draggingButton?.id == button.id ? _draggingButton! : button;
+  TouchButtonSpec _displayButton(TouchButtonSpec button) {
+    if (_draggingButton?.id == button.id) return _draggingButton!;
+    if (_resizingButton?.id == button.id) return _resizingButton!;
+    return button;
+  }
 
   Widget _buildButton(
     BuildContext context,
@@ -326,24 +403,82 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
     final left = button.x * area.width - diameter / 2;
     final top = button.y * area.height - diameter / 2;
 
+    Widget face;
     if (button.action == TouchButtonAction.joystick) {
-      return Positioned(
-        left: left,
-        top: top,
-        width: diameter,
-        height: diameter,
-        child: _StickPad(
-          button: button,
-          diameter: diameter,
+      face = _StickPad(
+        button: button,
+        diameter: diameter,
+        editing: widget.editing,
+        onDirection: (delta, radius) =>
+            _onStickDirection(button, delta, radius),
+        onRelease: _releaseStickKeys,
+        onBeginMove: () => _beginMove(button),
+        onMove: (delta) => _updateMove(delta, area),
+        onEndMove: _endMove,
+        onLongPress: () => widget.onEditButton?.call(button),
+        onTap: widget.editorOpen ? () => widget.onEditButton?.call(button) : null,
+      );
+    } else {
+      face = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.editorOpen
+            ? () => widget.onEditButton?.call(button)
+            : (widget.editing ? null : () => _trigger(button)),
+        onLongPress: () => widget.onEditButton?.call(button),
+        onPanStart: widget.editing ? (_) => _beginMove(button) : null,
+        onPanUpdate: widget.editing
+            ? (details) => _updateMove(details.delta, area)
+            : null,
+        onPanEnd: widget.editing ? (_) => _endMove() : null,
+        onPanCancel: widget.editing ? _endMove : null,
+        child: _ButtonFace(
+          label: button.label,
+          opacity: button.opacity,
           editing: widget.editing,
-          onDirection: (delta, radius) =>
-              _onStickDirection(button, delta, radius),
-          onRelease: _releaseStickKeys,
-          onBeginMove: () => _beginMove(button),
-          onMove: (delta) => _updateMove(delta, area),
-          onEndMove: _endMove,
-          onLongPress: () => widget.onEditButton?.call(button),
+          diameter: diameter,
         ),
+      );
+    }
+
+    // In picture-edit mode add a bottom-right handle for direct resizing.
+    // It sits outside the face so it never steals the move gesture.
+    if (widget.editing) {
+      face = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // The face must get tight constraints from the Stack, otherwise
+          // the stick's circle (which has no intrinsic size) collapses to a
+          // dot. Positioned.fill makes it fill the fixed diameter box.
+          Positioned.fill(child: face),
+          Positioned(
+            right: -6,
+            bottom: -6,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => _beginResize(button),
+              onPanUpdate: (details) => _updateResize(details.delta, area),
+              onPanEnd: (_) => _endResize(),
+              onPanCancel: _endResize,
+              child: Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: OsmiumColors.accentOnGlass,
+                  border: Border.all(color: Colors.black, width: 1.5),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black54, blurRadius: 4),
+                  ],
+                ),
+                child: const Icon(
+                  Icons.open_in_full,
+                  size: 13,
+                  color: Colors.black,
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     }
 
@@ -352,23 +487,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay> {
       top: top,
       width: diameter,
       height: diameter,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.editing ? null : () => _trigger(button),
-          onLongPress: () => widget.onEditButton?.call(button),
-          onPanStart: widget.editing ? (_) => _beginMove(button) : null,
-          onPanUpdate: widget.editing
-              ? (details) => _updateMove(details.delta, area)
-              : null,
-          onPanEnd: widget.editing ? (_) => _endMove() : null,
-          onPanCancel: widget.editing ? _endMove : null,
-          child: _ButtonFace(
-          label: button.label,
-          opacity: button.opacity,
-          editing: widget.editing,
-          diameter: diameter,
-        ),
-      ),
+      child: face,
     );
   }
 }
@@ -435,6 +554,7 @@ class _StickPad extends StatefulWidget {
     this.onBeginMove,
     this.onEndMove,
     this.onLongPress,
+    this.onTap,
   });
 
   final TouchButtonSpec button;
@@ -446,6 +566,7 @@ class _StickPad extends StatefulWidget {
   final VoidCallback? onBeginMove;
   final VoidCallback? onEndMove;
   final VoidCallback? onLongPress;
+  final VoidCallback? onTap;
 
   @override
   State<_StickPad> createState() => _StickPadState();
@@ -479,6 +600,7 @@ class _StickPadState extends State<_StickPad> {
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
       onLongPress: widget.onLongPress,
       onPanStart: widget.editing
           ? (_) => widget.onBeginMove?.call()
@@ -550,13 +672,16 @@ class _StickPadState extends State<_StickPad> {
 
 
 /// In game mode this pad owns the whole picture area: a drag turns the host
-/// cursor with relative mouse deltas (mouse-look); a tap sends either a plain
-/// mouse click at the current cursor or a native touch at the tapped spot,
-/// depending on [tapAsTouch]. It never sends an absolute mouse move — that
-/// was what made the view snap toward wherever the finger landed.
+/// cursor with relative mouse deltas (mouse-look), a tap clicks — either at
+/// the current cursor (mouse mode) or at the tapped spot (touch mode).
+///
+/// It uses raw pointer events so a tap is only sent on pointer-up when the
+/// finger never moved past the slop. A plain GestureDetector would fire
+/// onTapDown at the START of a look swipe, landing a stray click at the swipe
+/// origin and shifting the view before the drag even began.
 ///
 /// Virtual buttons are stacked above this pad, so they keep their own taps.
-class _AimPad extends StatelessWidget {
+class _AimPad extends StatefulWidget {
   const _AimPad({
     required this.controller,
     required this.lookSpeed,
@@ -573,30 +698,43 @@ class _AimPad extends StatelessWidget {
   final DisplayMode displayMode;
   final double devicePixelRatio;
 
+  @override
+  State<_AimPad> createState() => _AimPadState();
+}
+
+class _AimPadState extends State<_AimPad> {
+  static const double _tapSlop = 8.0;
+
+  int? _pointer;
+  Offset? _downPos;
+  Offset? _lastPos;
+  bool _moved = false;
+  Size _area = Size.zero;
+
   void _turn(Offset delta) {
     final dist = delta.distance;
     final accel = dist < 3.5
-        ? 0.45 * lookSensitivity
+        ? 0.45 * widget.lookSensitivity
         : dist < 10.0
-            ? 0.9 * lookSensitivity
+            ? 0.9 * widget.lookSensitivity
             : 1.0 + ((dist - 10.0) * 0.04);
-    final gain = lookSpeed * accel;
-    controller.sendRelativeMouse(delta.dx * gain, delta.dy * gain);
+    final gain = widget.lookSpeed * accel;
+    widget.controller.sendRelativeMouse(delta.dx * gain, delta.dy * gain);
   }
 
   Rect _videoRect(Size area) {
-    final stats = controller.stats;
-    final host = controller.hostStatus;
+    final stats = widget.controller.stats;
+    final host = widget.controller.hostStatus;
     final vw = (stats.videoWidth > 0 ? stats.videoWidth : host.streamWidth)
         .toDouble();
     final vh = (stats.videoHeight > 0 ? stats.videoHeight : host.streamHeight)
         .toDouble();
     if (vw <= 0 || vh <= 0) return Offset.zero & area;
-    switch (displayMode) {
+    switch (widget.displayMode) {
       case DisplayMode.stretch:
         return Offset.zero & area;
       case DisplayMode.original:
-        final dpr = devicePixelRatio > 0 ? devicePixelRatio : 1.0;
+        final dpr = widget.devicePixelRatio > 0 ? widget.devicePixelRatio : 1.0;
         return Rect.fromCenter(
           center: Offset(area.width / 2, area.height / 2),
           width: vw / dpr,
@@ -623,11 +761,6 @@ class _AimPad extends StatelessWidget {
   }
 
   void _tapAt(Offset local, Size area) {
-    if (!tapAsTouch) {
-      // Plain click at the current cursor; no absolute move, so no drift.
-      controller.sendMouseClick(1);
-      return;
-    }
     final rect = _videoRect(area);
     final nx = ((local.dx - rect.left) / math.max(1.0, rect.width))
         .clamp(0.0, 1.0)
@@ -635,26 +768,66 @@ class _AimPad extends StatelessWidget {
     final ny = ((local.dy - rect.top) / math.max(1.0, rect.height))
         .clamp(0.0, 1.0)
         .toDouble();
-    const id = 9; // separate from the touch layer's id 0
-    controller.sendTouch([
-      TouchContact(id: id, phase: TouchPhase.down, x: nx, y: ny),
-    ]);
-    Future<void>.delayed(const Duration(milliseconds: 40), () {
-      controller.sendTouch([
-        TouchContact(id: id, phase: TouchPhase.up, x: nx, y: ny),
-      ]);
-    });
+
+    if (!widget.tapAsTouch) {
+      // Mouse mode: click at the current cursor, no absolute move, no drift.
+      widget.controller.sendMouseClick(1);
+      return;
+    }
+
+    // Touch mode means "click exactly where I tapped". Native touch injection
+    // is unreliable in games: the host disables it for locked sessions and
+    // raw-input games ignore synthetic touch entirely. An absolute mouse move
+    // + click is what reliably lands on the tapped spot in a game.
+    widget.controller.sendAbsoluteMouse(nx, ny);
+    widget.controller.sendMouseClick(1);
+  }
+
+  void _onDown(PointerDownEvent e) {
+    if (_pointer != null) return; // ignore extra fingers
+    _pointer = e.pointer;
+    _downPos = e.localPosition;
+    _lastPos = e.localPosition;
+    _moved = false;
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (e.pointer != _pointer || _downPos == null || _lastPos == null) return;
+    if (!_moved && (e.localPosition - _downPos!).distance > _tapSlop) {
+      _moved = true;
+    }
+    if (_moved) {
+      _turn(e.localPosition - _lastPos!);
+    }
+    _lastPos = e.localPosition;
+  }
+
+  void _onUp(PointerUpEvent e) {
+    if (e.pointer != _pointer) return;
+    if (!_moved && _downPos != null) {
+      _tapAt(_downPos!, _area);
+    }
+    _reset();
+  }
+
+  void _reset() {
+    _pointer = null;
+    _downPos = null;
+    _lastPos = null;
+    _moved = false;
   }
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final area = Size(constraints.maxWidth, constraints.maxHeight);
-        return GestureDetector(
+        _area = Size(constraints.maxWidth, constraints.maxHeight);
+        return Listener(
           behavior: HitTestBehavior.opaque,
-          onPanUpdate: (details) => _turn(details.delta),
-          onTapUp: (details) => _tapAt(details.localPosition, area),
+          onPointerDown: _onDown,
+          onPointerMove: _onMove,
+          onPointerUp: _onUp,
+          onPointerCancel: (_) => _reset(),
         );
       },
     );

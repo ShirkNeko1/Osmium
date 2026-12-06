@@ -26,8 +26,20 @@ class TouchLayoutStore {
     if (raw == null || raw.isEmpty) return _defaults();
     try {
       final config = TouchLayoutConfig.decode(raw);
+      // Ensure built-in presets are always present, even in configs saved
+      // before they were added (e.g. an existing install upgrading).
+      final presets = List<TouchLayoutPreset>.of(config.presets);
+      for (final builtIn in defaultTouchLayoutPresets()) {
+        final idx = presets.indexWhere((p) => p.id == builtIn.id);
+        if (idx < 0) {
+          presets.add(builtIn);
+        } else {
+          // Keep the shipped definition authoritative for built-ins.
+          presets[idx] = builtIn;
+        }
+      }
       return (
-        presets: config.presets,
+        presets: presets,
         activeId: config.activeId,
         enabled: config.enabled,
         gameMode: config.gameMode,
@@ -153,12 +165,14 @@ class TouchLayoutConfig {
 
 /// Id of the preset that ships with the app.
 const String defaultTouchLayoutId = 'default';
+const String vrchatTouchLayoutId = 'vrchat';
 
 /// The starter layout: a stick plus a few common keys.
 List<TouchLayoutPreset> defaultTouchLayoutPresets() => [
       TouchLayoutPreset(
         id: defaultTouchLayoutId,
         name: OsmiumStrings.defaultPreset,
+        builtIn: true,
         buttons: [
           TouchButtonSpec(
             id: 'default-stick',
@@ -189,4 +203,54 @@ List<TouchLayoutPreset> defaultTouchLayoutPresets() => [
           ),
         ],
       ),
+      _vrchatPreset(),
     ];
+
+TouchLayoutPreset _vrchatPreset() {
+  TouchButtonSpec key(
+    String id,
+    String label,
+    String keyLabel,
+    double x,
+    double y, [
+    double size = 0.11,
+  ]) =>
+      TouchButtonSpec(
+        id: 'vr-$id',
+        label: label,
+        action: TouchButtonAction.key,
+        keyLabel: keyLabel,
+        x: x,
+        y: y,
+        size: size,
+      );
+  return TouchLayoutPreset(
+    id: vrchatTouchLayoutId,
+    name: OsmiumStrings.vrchatPreset,
+    builtIn: true,
+    buttons: [
+      // Left: movement stick only.
+      TouchButtonSpec(
+        id: 'vr-move',
+        label: OsmiumStrings.joystick,
+        action: TouchButtonAction.joystick,
+        stickLabels: touchStickPalette,
+        sprintShift: true,
+        x: 0.11,
+        y: 0.78,
+        size: 0.30,
+      ),
+      // Right edge column, below the top-right safety menu.
+      key('chatbubble', '气泡', 'Y', 0.93, 0.38, 0.10),
+      key('radial', '圆盘', 'R', 0.93, 0.53, 0.10),
+      key('mic', '麦', 'V', 0.93, 0.68, 0.10),
+      // Top row: menu first, then third-person toggle.
+      key('menu', '菜单', 'Esc', 0.35, 0.10, 0.10),
+      key('thirdperson', '第三人称', 'F5', 0.50, 0.10, 0.10),
+      // Bottom row: movement, left to right.
+      key('crouch', '蹲', 'C', 0.38, 0.93, 0.10),
+      key('prone', '趴', 'Z', 0.52, 0.93, 0.10),
+      key('jump', '跳', 'Space', 0.66, 0.93, 0.11),
+    ],
+  );
+}

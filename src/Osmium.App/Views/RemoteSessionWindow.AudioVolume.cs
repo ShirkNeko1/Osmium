@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Osmium.App.Services;
 using Osmium.Core.Interop;
 using Osmium.Core.Models;
@@ -40,25 +41,21 @@ public sealed partial class RemoteSessionWindow
         }
     }
 
-    private void OutputVolumeMenuItem_Click(object sender, RoutedEventArgs e)
+    private void OutputVolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (_isUpdatingUi) return;
-        if (sender is not RadioMenuFlyoutItem { Tag: string tagStr } ||
-            !int.TryParse(tagStr, out int percent))
-        {
-            return;
-        }
-
-        _outputVolumePercent = Math.Clamp(percent, 0, 100);
-        _volumeBeforeMute = _outputVolumePercent > 0 ? _outputVolumePercent : _volumeBeforeMute;
-        _outputMuted = _outputVolumePercent == 0;
+        int percent = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
+        _outputVolumePercent = percent;
+        if (percent > 0) _volumeBeforeMute = percent;
+        _outputMuted = percent == 0;
 
         var settings = App.Engine.SettingsService;
-        settings.Settings.ClientOutputVolume = _outputVolumePercent;
+        settings.Settings.ClientOutputVolume = percent;
         settings.SaveSettings();
 
         ApplyOutputVolume();
-        UpdateOutputVolumeMenuState();
+        OutputVolumeSliderItem.ValueLabel = $"{percent}%";
+        MuteOutputMenuItem.IsChecked = _outputMuted;
     }
 
     private void MuteOutputMenuItem_Click(object sender, RoutedEventArgs e)
@@ -95,10 +92,10 @@ public sealed partial class RemoteSessionWindow
         try
         {
             MuteOutputMenuItem.IsChecked = _outputMuted;
-            OutputVolume25Item.IsChecked = _outputVolumePercent == 25;
-            OutputVolume50Item.IsChecked = _outputVolumePercent == 50;
-            OutputVolume75Item.IsChecked = _outputVolumePercent == 75;
-            OutputVolume100Item.IsChecked = _outputVolumePercent == 100;
+            // The slider sits inline in the audio menu, and its item template is only
+            // realized when the sub menu opens, so the current value is pushed each time.
+            OutputVolumeSliderItem.Volume = _outputVolumePercent;
+            OutputVolumeSliderItem.ValueLabel = $"{_outputVolumePercent}%";
         }
         finally
         {
@@ -108,11 +105,7 @@ public sealed partial class RemoteSessionWindow
 
     private void ApplyOutputVolumeLocalization()
     {
-        MenuSubOutputVolume.Text = LocalizationService.GetString("Session_OutputVolume");
-        OutputVolume25Item.Text = LocalizationService.Format("Session_OutputVolumePercentFmt", 25);
-        OutputVolume50Item.Text = LocalizationService.Format("Session_OutputVolumePercentFmt", 50);
-        OutputVolume75Item.Text = LocalizationService.Format("Session_OutputVolumePercentFmt", 75);
-        OutputVolume100Item.Text = LocalizationService.Format("Session_OutputVolumePercentFmt", 100);
+        OutputVolumeSliderItem.Text = LocalizationService.GetString("Session_OutputVolume");
         MuteOutputMenuItem.Text = LocalizationService.GetString("Session_MuteOutput");
         UpdateOutputVolumeMenuState();
     }

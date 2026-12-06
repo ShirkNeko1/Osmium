@@ -54,7 +54,6 @@
   <data name="Nav_ConnectWorkspace" xml:space="preserve"><value>开始协助</value></data>
   <data name="Nav_HostControl" xml:space="preserve"><value>采集与安全</value></data>
   <data name="Nav_GamepadMapper" xml:space="preserve"><value>手柄映射</value></data>
-  <data name="Nav_PortMapping" xml:space="preserve"><value>端口映射</value></data>
   <data name="Nav_Settings" xml:space="preserve"><value>设置</value></data>
   <data name="Title_HostStreaming" xml:space="preserve"><value>正在被远程控制</value></data>
   <data name="Status_Online" xml:space="preserve"><value>在线</value></data>
@@ -694,6 +693,7 @@
   <data name="Set_FileDirBidirectional" xml:space="preserve"><value>双向复制粘贴</value></data>
   <data name="Set_FileDirCtrlToHost" xml:space="preserve"><value>仅主控端 → 被控端</value></data>
   <data name="Set_FileDirHostToCtrl" xml:space="preserve"><value>仅被控端 → 主控端</value></data>
+  <data name="Set_FileTransferMaxSize" xml:space="preserve"><value>单次文件传输大小上限</value></data>
   <data name="Set_FileTransferClearCache" xml:space="preserve"><value>清理文件传输临时缓存</value></data>
   <data name="Set_FileTransferClearCacheDesc" xml:space="preserve"><value>清理复制粘贴文件时在临时目录中缓存的历史中转文件</value></data>
   <data name="Set_ClearCacheBtn" xml:space="preserve"><value>立即清理</value></data>
@@ -851,10 +851,8 @@
   <data name="Acc_ErrOAuthFailed" xml:space="preserve"><value>登录授权未完成，请重试</value></data>
   <data name="Acc_ErrOAuthNotConfigured" xml:space="preserve"><value>暂不支持该登录方式，请稍后再试或使用邮箱登录</value></data>
   <data name="Power_ProfileIncompleteHint" xml:space="preserve"><value>需先绑定邮箱并设置登录密码</value></data>
-  <data name="Acc_AuthServiceUnavailableTitle" xml:space="preserve"><value>暂时无法获取第三方登录方式</value></data>
-  <data name="Acc_AuthServiceUnavailableDesc" xml:space="preserve"><value>你可以重试，也可以继续使用邮箱、扫码或登录密钥登录。</value></data>
-  <data name="Acc_ClientUpdateRequiredTitle" xml:space="preserve"><value>登录前需要更新 Osmium</value></data>
-  <data name="Acc_OpenReleasesBtn" xml:space="preserve"><value>打开下载页</value></data>
+  <data name="Acc_AuthServiceUnavailableTitle" xml:space="preserve"><value>无法连接账号服务</value></data>
+  <data name="Acc_AuthServiceUnavailableDesc" xml:space="preserve"><value>当前无法连接到服务器，暂不支持登录，请检查网络后重试。</value></data>
   <data name="Acc_RetryBtn" xml:space="preserve"><value>重试</value></data>
   <data name="Acc_OAuthBindingsHeader" xml:space="preserve"><value>第三方平台绑定</value></data>
   <data name="Acc_OAuthBindingsLoading" xml:space="preserve"><value>正在获取第三方平台绑定状态…</value></data>
@@ -1181,5 +1179,4 @@
   <data name="Host_RowPopupWindowOnConnectDesc" xml:space="preserve"><value>开启后，每次被远程连接时自动从托盘或后台弹出并显示Osmium主窗口</value></data>
   <data name="Host_RowPopupWindowOnlyNonSameAccount" xml:space="preserve"><value>同账户远程不弹出</value></data>
   <data name="Host_RowPopupWindowOnlyNonSameAccountDesc" xml:space="preserve"><value>开启后，登录同一账号的设备远程连接时不弹出窗口，仅其他非同账户用户连接时自动弹出软件窗口</value></data>
-  <data name="Peer_UploadFilesAction" xml:space="preserve"><value>上传文件</value></data>
 </root>

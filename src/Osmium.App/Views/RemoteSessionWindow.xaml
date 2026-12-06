@@ -403,24 +403,9 @@
                                                       Click="VirtualAudioMenuItem_Click" />
                                 <ToggleMenuFlyoutItem x:Name="VirtualMicMenuItem" Click="VirtualAudioMenuItem_Click" />
                                 <MenuFlyoutSeparator />
-                                <MenuFlyoutSubItem x:Name="MenuSubOutputVolume">
-                                    <RadioMenuFlyoutItem x:Name="OutputVolume25Item"
-                                                         GroupName="OutputVolumeGroup"
-                                                         Tag="25"
-                                                         Click="OutputVolumeMenuItem_Click" />
-                                    <RadioMenuFlyoutItem x:Name="OutputVolume50Item"
-                                                         GroupName="OutputVolumeGroup"
-                                                         Tag="50"
-                                                         Click="OutputVolumeMenuItem_Click" />
-                                    <RadioMenuFlyoutItem x:Name="OutputVolume75Item"
-                                                         GroupName="OutputVolumeGroup"
-                                                         Tag="75"
-                                                         Click="OutputVolumeMenuItem_Click" />
-                                    <RadioMenuFlyoutItem x:Name="OutputVolume100Item"
-                                                         GroupName="OutputVolumeGroup"
-                                                         Tag="100"
-                                                         Click="OutputVolumeMenuItem_Click" />
-                                </MenuFlyoutSubItem>
+                                <controls:VolumeSliderMenuItem x:Name="OutputVolumeSliderItem"
+                                                               Style="{StaticResource VolumeSliderMenuItemStyle}"
+                                                               VolumeChanged="OutputVolumeSlider_ValueChanged" />
                                 <ToggleMenuFlyoutItem x:Name="MuteOutputMenuItem"
                                                       Click="MuteOutputMenuItem_Click" />
                                 <MenuFlyoutSeparator />
